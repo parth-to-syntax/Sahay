@@ -1,19 +1,27 @@
-import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Brain, CalendarClock, RefreshCw, TrendingDown, TrendingUp, Users } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import {
+  AlertTriangle,
+  Brain,
+  CalendarClock,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  TrendingDown,
+} from "lucide-react";
 import { getDashboardSummary, listEmployees, listMeetings } from "../lib/api";
+import { useSaas } from "../context/SaasContext";
+import { DEMO_MEETINGS, DEMO_SUMMARY } from "../data/demoWorkspace";
+import { PageHeader } from "../components/ui/PageHeader";
+import { MetricCard } from "../components/MetricCard";
+import { InsightCard } from "../components/ui/InsightCard";
+import { SkeletonKpiGrid } from "../components/ui/SkeletonLoader";
+import { ErrorState } from "../components/ui/ErrorState";
+import { EmptyState } from "../components/ui/EmptyState";
 
 function asNumber(value, fallback = 0) {
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
-}
-
-function toMillis(value) {
-  const t = new Date(value || 0).getTime();
-  return Number.isFinite(t) ? t : 0;
-}
-
-function toPct(value) {
-  return `${Math.round(asNumber(value, 0) * 100)}%`;
 }
 
 function getRiskWeight(risk) {
@@ -25,57 +33,12 @@ function getRiskWeight(risk) {
   return 0;
 }
 
-function buildInsights(employees = [], meetings = []) {
-  const now = Date.now();
-  const sevenDaysAgo = now - 7 * 24 * 60 * 60 * 1000;
-
-  const activeMeetingEmployees = new Set(
-    meetings
-      .filter((meeting) => toMillis(meeting?.meetingAt) >= sevenDaysAgo)
-      .map((meeting) => String(meeting?.employeeEmail || "").toLowerCase())
-      .filter(Boolean)
-  );
-
-  const topRisk = [...employees]
-    .sort((a, b) => {
-      const riskDiff = getRiskWeight(b?.risk) - getRiskWeight(a?.risk);
-      if (riskDiff !== 0) return riskDiff;
-      return asNumber(b?.riskScore) - asNumber(a?.riskScore);
-    })
-    .slice(0, 5);
-
-  const decliningSentiment = [...employees]
-    .filter((row) => asNumber(row?.deltaSentiment7d, 0) < 0)
-    .sort((a, b) => asNumber(a?.deltaSentiment7d, 0) - asNumber(b?.deltaSentiment7d, 0))
-    .slice(0, 5);
-
-  const lowCoverage = [...employees]
-    .filter((row) => !activeMeetingEmployees.has(String(row?.email || "").toLowerCase()))
-    .slice(0, 8);
-
-  return {
-    topRisk,
-    decliningSentiment,
-    lowCoverage,
-    meetingCoveragePct:
-      employees.length > 0 ? (activeMeetingEmployees.size / employees.length) * 100 : 0,
-  };
-}
-
-function InsightCard({ icon: Icon, title, value, subtitle }) {
-  return (
-    <div className="surface-card rounded-2xl p-5 border border-gray-200">
-      <div className="flex items-center justify-between mb-2">
-        <h3 className="text-sm font-semibold text-gray-600">{title}</h3>
-        <Icon className="w-4 h-4 text-[#0f766e]" />
-      </div>
-      <p className="text-2xl font-bold text-[#1f2937]">{value}</p>
-      <p className="text-xs text-gray-500 mt-1">{subtitle}</p>
-    </div>
-  );
-}
-
 export function AiInsights() {
+  const navigate = useNavigate();
+  const { activeOrg, reviewedInsights, setInsightReviewStatus, pushToast } = useSaas();
+  const isDemo = Boolean(activeOrg?.isDemo);
+
+  const [activeSection, setActiveSection] = useState("all");
   const [summary, setSummary] = useState({});
   const [employees, setEmployees] = useState([]);
   const [meetings, setMeetings] = useState([]);
@@ -83,7 +46,24 @@ export function AiInsights() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState("");
 
-  async function loadData({ silent = false } = {}) {
+  const loadData = useCallback(async ({ silent = false } = {}) => {
+    if (isDemo) {
+      setSummary(DEMO_SUMMARY);
+      setEmployees(
+        DEMO_SUMMARY.employees.map((e) => ({
+          ...e,
+          risk: e.riskLevel,
+          sentiment: e.sentimentTrend,
+          sentimentScoreRaw: e.sentimentScore,
+          confidence: 0.88,
+        }))
+      );
+      setMeetings(DEMO_MEETINGS);
+      setIsLoading(false);
+      setIsRefreshing(false);
+      setError("");
+      return;
+    }
     try {
       if (silent) setIsRefreshing(true);
       else setIsLoading(true);
@@ -104,151 +84,272 @@ export function AiInsights() {
       setEmployees([]);
       setMeetings([]);
     } finally {
-      if (silent) setIsRefreshing(false);
-      else setIsLoading(false);
+      setIsLoading(false);
+      setIsRefreshing(false);
     }
-  }
+  }, [isDemo]);
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [loadData]);
 
-  const computed = useMemo(() => buildInsights(employees, meetings), [employees, meetings]);
-  const criticalCount = useMemo(
-    () => employees.filter((row) => String(row?.risk || "").toLowerCase() === "critical").length,
-    [employees]
-  );
+  const insights = useMemo(() => {
+    const sevenDaysAgo = Date.now() - 7 * 86400000;
+    const activeMeetingEmails = new Set(
+      meetings
+        .filter((m) => new Date(m?.meetingAt || 0).getTime() >= sevenDaysAgo)
+        .map((m) => String(m?.employeeEmail || "").toLowerCase())
+        .filter(Boolean)
+    );
+
+    const orgInsights = [];
+    const deptGroups = new Map();
+    employees.forEach((e) => {
+      const dept = e?.dept || "General";
+      if (!deptGroups.has(dept)) deptGroups.set(dept, []);
+      deptGroups.get(dept).push(e);
+    });
+    deptGroups.forEach((rows, dept) => {
+      const avgHealth = Math.round(rows.reduce((s, r) => s + asNumber(r?.healthScore, 70), 0) / rows.length);
+      orgInsights.push({
+        id: `org-dept-${dept}`,
+        category: "org",
+        title: `${dept} Department Health (${avgHealth}/100)`,
+        explanation: `${rows.length} monitored employee${rows.length === 1 ? "" : "s"} with aggregated communication and HRMS indicators.`,
+        impact: avgHealth < 55 ? "Elevated" : "Healthy",
+        impactVariant: avgHealth < 55 ? "warning" : "success",
+        sources: ["BambooHR", "Sentiment Model"],
+        detectedAt: "Current window",
+        targetPath: "/employees",
+      });
+    });
+
+    const retentionInsights = [...employees]
+      .filter((e) => getRiskWeight(e?.risk) >= 2)
+      .sort((a, b) => getRiskWeight(b?.risk) - getRiskWeight(a?.risk))
+      .slice(0, 4)
+      .map((row) => ({
+        id: `ret-${row.email || row.id}`,
+        category: "retention",
+        title: `${row.name} — ${row.risk} attention signal`,
+        explanation:
+          row.riskSummary ||
+          `Retention index at ${Math.round(asNumber(row.riskScore))}/100 with ${Math.round(asNumber(row.confidence, 0.85) * 100)}% model confidence.`,
+        impact: row.risk === "Critical" ? "High Priority" : row.risk,
+        impactVariant: row.risk === "Critical" ? "danger" : "warning",
+        sources: ["Slack", "1:1 Transcripts", "HRMS"],
+        detectedAt: row.updatedAt ? new Date(row.updatedAt).toLocaleDateString() : "Latest sync",
+        targetPath: row.email ? `/employees/${encodeURIComponent(row.email)}` : "/employees",
+      }));
+
+    const burnoutInsights = [...employees]
+      .filter((e) => asNumber(e?.deltaSentiment7d, 0) < 0 || asNumber(e?.sentimentScoreRaw, 70) < 55)
+      .slice(0, 4)
+      .map((row) => ({
+        id: `burn-${row.email || row.id}`,
+        category: "burnout",
+        title: `Workload & sentiment shift: ${row.name}`,
+        explanation: `Sentiment at ${Math.round(asNumber(row.sentimentScoreRaw, 0))}/100 (${asNumber(row.deltaSentiment7d).toFixed(1)} over 7d). Recommend supportive workload check-in.`,
+        impact: "Investigate",
+        impactVariant: "info",
+        sources: ["DistilBERT-SST2", "DistilBERT-MNLI"],
+        detectedAt: "7d trend",
+        targetPath: row.email ? `/employees/${encodeURIComponent(row.email)}` : "/employees",
+      }));
+
+    const unreached = employees.filter((e) => !activeMeetingEmails.has(String(e?.email || "").toLowerCase()));
+    const recommendations = [
+      ...(unreached.length > 0
+        ? [
+            {
+              id: "rec-coverage",
+              category: "recommendations",
+              title: `Schedule check-ins for ${unreached.length} uncovered employee${unreached.length === 1 ? "" : "s"}`,
+              explanation: `No 1:1 or HR meeting logged in the past 7 days for ${unreached.slice(0, 3).map((u) => u.name).join(", ")}${unreached.length > 3 ? " and others" : ""}.`,
+              impact: "Actionable",
+              impactVariant: "primary",
+              sources: ["Google Calendar", "Fireflies"],
+              detectedAt: "7d coverage",
+              targetPath: "/meeting-summary",
+            },
+          ]
+        : []),
+      ...retentionInsights.slice(0, 2).map((r) => ({
+        ...r,
+        id: `rec-${r.id}`,
+        category: "recommendations",
+        title: `Prepare 1:1 brief: ${r.title.split(" — ")[0]}`,
+        explanation: "Generate a grounded conversation brief with open commitments before the next check-in.",
+        impact: "Recommended",
+        impactVariant: "primary",
+        targetPath: "/meeting-summary",
+      })),
+    ];
+
+    const coveragePct = employees.length > 0 ? Math.round((activeMeetingEmails.size / employees.length) * 100) : 0;
+
+    return {
+      orgInsights,
+      retentionInsights,
+      burnoutInsights,
+      recommendations,
+      coveragePct,
+      criticalCount: employees.filter((r) => String(r?.risk || "").toLowerCase() === "critical").length,
+    };
+  }, [employees, meetings]);
+
+  function toggleReview(id) {
+    const current = reviewedInsights[id]?.status === "Reviewed" ? "Pending review" : "Reviewed";
+    setInsightReviewStatus(id, current);
+    pushToast({
+      title: current === "Reviewed" ? "Insight marked reviewed" : "Insight reopened",
+      variant: "success",
+    });
+  }
+
+  const sections = [
+    { key: "org", label: "A. Organizational Insights", items: insights.orgInsights },
+    { key: "retention", label: "B. Retention Intelligence", items: insights.retentionInsights },
+    { key: "burnout", label: "C. Burnout & Workload Signals", items: insights.burnoutInsights },
+    { key: "recommendations", label: "D. AI Recommendations", items: insights.recommendations },
+  ].filter((sec) => activeSection === "all" || activeSection === sec.key);
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-[#1f2937]">AI Insights</h1>
-          <p className="text-gray-500 mt-1">
-            Cross-source insights from HRMS, meetings, and sentiment/risk trends.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => loadData({ silent: true })}
-          disabled={isRefreshing}
-          className="inline-flex items-center gap-2 rounded-md border border-[#0f766e]/35 px-3 py-2 text-sm font-medium text-[#0f766e] hover:bg-[#0f766e]/10 disabled:opacity-50"
-        >
-          <RefreshCw className={`w-4 h-4 ${isRefreshing ? "animate-spin" : ""}`} />
-          {isRefreshing ? "Refreshing..." : "Refresh Insights"}
-        </button>
-      </div>
+      <PageHeader
+        title="Executive AI Insights"
+        subtitle="Cross-source organizational intelligence, retention signals, and manager recommendations."
+        actions={
+          <button
+            type="button"
+            onClick={() => loadData({ silent: true })}
+            disabled={isRefreshing}
+            className="sahay-btn-secondary inline-flex items-center gap-1.5 px-3.5 py-2 disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? "animate-spin" : ""}`} />
+            {isRefreshing ? "Refreshing..." : "Refresh Insights"}
+          </button>
+        }
+      />
 
       {error && (
-        <div className="text-sm text-amber-700 bg-amber-50 border border-amber-200 px-4 py-2 rounded-lg">
-          {error}
-        </div>
+        <ErrorState title="Unable to load insights" message={error} onRetry={() => loadData()} />
       )}
 
-      {isLoading && <div className="text-sm text-gray-500">Loading insights...</div>}
+      {isLoading ? (
+        <SkeletonKpiGrid count={4} />
+      ) : (
+        <>
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            <MetricCard
+              title="Analyzed Profiles"
+              value={String(employees.length)}
+              description="Multi-source records"
+              trend="up"
+              icon={Brain}
+            />
+            <MetricCard
+              title="Priority Reviews"
+              value={String(insights.criticalCount)}
+              description="Critical attention band"
+              trend={insights.criticalCount > 0 ? "down" : "up"}
+              icon={AlertTriangle}
+              actionLabel="Retention"
+              actionTo="/retention"
+            />
+            <MetricCard
+              title="7-Day 1:1 Coverage"
+              value={`${insights.coveragePct}%`}
+              description="Recent meeting touchpoint"
+              trend={insights.coveragePct >= 50 ? "up" : "flat"}
+              icon={CalendarClock}
+              actionLabel="Meetings"
+              actionTo="/meeting-summary"
+            />
+            <MetricCard
+              title="Sentiment Shifts"
+              value={String(insights.burnoutInsights.length)}
+              description={`${asNumber(summary?.atRiskEmployees, 0)} total elevated`}
+              trend="flat"
+              icon={TrendingDown}
+            />
+          </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <InsightCard
-          icon={Brain}
-          title="Employee Profiles"
-          value={String(employees.length)}
-          subtitle="AI-ready people records"
-        />
-        <InsightCard
-          icon={AlertTriangle}
-          title="Critical Risk"
-          value={String(criticalCount)}
-          subtitle="Immediate intervention candidates"
-        />
-        <InsightCard
-          icon={CalendarClock}
-          title="7-Day Meeting Coverage"
-          value={`${Math.round(computed.meetingCoveragePct)}%`}
-          subtitle="Employees with at least one recent meeting"
-        />
-        <InsightCard
-          icon={Users}
-          title="At-Risk Employees"
-          value={String(asNumber(summary?.atRiskEmployees, 0))}
-          subtitle="From dashboard risk aggregates"
-        />
-      </div>
-
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-        <section className="surface-card rounded-2xl border border-gray-200 p-5 xl:col-span-1">
-          <div className="flex items-center gap-2 mb-4">
-            <AlertTriangle className="w-4 h-4 text-red-600" />
-            <h2 className="text-base font-semibold text-[#1f2937]">Top Risk Employees</h2>
-          </div>
-          <div className="space-y-3">
-            {computed.topRisk.map((row) => (
-              <div key={row.id} className="rounded-lg border border-gray-200 p-3 bg-white">
-                <div className="flex items-center justify-between">
-                  <p className="text-sm font-medium text-[#1f2937]">{row.name}</p>
-                  <span className="text-xs px-2 py-1 rounded-full bg-red-50 text-red-700 border border-red-200">
-                    {row.risk || "Unknown"}
-                  </span>
-                </div>
-                <p className="text-xs text-gray-500 mt-1">{row.dept} • {row.role}</p>
-                <p className="text-xs text-gray-600 mt-1">
-                  Risk score: {Math.round(asNumber(row.riskScore, 0))} • Confidence: {toPct(row.confidence)}
-                </p>
-              </div>
-            ))}
-            {computed.topRisk.length === 0 && <p className="text-sm text-gray-500">No risk insights yet.</p>}
-          </div>
-        </section>
-
-        <section className="surface-card rounded-2xl border border-gray-200 p-5 xl:col-span-1">
-          <div className="flex items-center gap-2 mb-4">
-            <TrendingDown className="w-4 h-4 text-amber-600" />
-            <h2 className="text-base font-semibold text-[#1f2937]">Declining Sentiment (7d)</h2>
-          </div>
-          <div className="space-y-3">
-            {computed.decliningSentiment.map((row) => (
-              <div key={row.id} className="rounded-lg border border-gray-200 p-3 bg-white">
-                <div className="flex items-center justify-between">
-                  <p className="text-sm font-medium text-[#1f2937]">{row.name}</p>
-                  <span className="text-xs px-2 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200">
-                    {asNumber(row.deltaSentiment7d).toFixed(1)}
-                  </span>
-                </div>
-                <p className="text-xs text-gray-500 mt-1">Current sentiment: {Math.round(asNumber(row.sentimentScoreRaw, 0))}/100</p>
-              </div>
-            ))}
-            {computed.decliningSentiment.length === 0 && (
-              <p className="text-sm text-gray-500">No negative sentiment trend detected.</p>
-            )}
-          </div>
-        </section>
-
-        <section className="surface-card rounded-2xl border border-gray-200 p-5 xl:col-span-1">
-          <div className="flex items-center gap-2 mb-4">
-            <TrendingUp className="w-4 h-4 text-[#0f766e]" />
-            <h2 className="text-base font-semibold text-[#1f2937]">Action Queue</h2>
-          </div>
-          <div className="space-y-3 text-sm text-gray-700">
-            <div className="rounded-lg border border-gray-200 p-3 bg-white">
-              <p className="font-medium text-[#1f2937]">Review Non-Covered Employees</p>
-              <p className="text-xs text-gray-600 mt-1">
-                {computed.lowCoverage.length} employees had no meetings in the last 7 days.
-              </p>
+          {/* Section Filter */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { key: "all", label: "All Signals" },
+                { key: "org", label: "Organizational" },
+                { key: "retention", label: "Retention" },
+                { key: "burnout", label: "Burnout & Workload" },
+                { key: "recommendations", label: "Recommendations" },
+              ].map((pill) => (
+                <button
+                  key={pill.key}
+                  type="button"
+                  onClick={() => setActiveSection(pill.key)}
+                  className={`px-3 py-1.5 rounded-lg text-[12.5px] font-medium transition-colors ${
+                    activeSection === pill.key
+                      ? "bg-[var(--sahay-primary)] text-[var(--sahay-primary-fg)]"
+                      : "sahay-btn-secondary"
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              ))}
             </div>
-            <div className="rounded-lg border border-gray-200 p-3 bg-white">
-              <p className="font-medium text-[#1f2937]">Prioritize Critical Risk Check-ins</p>
-              <p className="text-xs text-gray-600 mt-1">
-                {criticalCount} employees are in critical risk band.
-              </p>
-            </div>
-            <div className="rounded-lg border border-gray-200 p-3 bg-white">
-              <p className="font-medium text-[#1f2937]">Pipeline Refresh</p>
-              <p className="text-xs text-gray-600 mt-1">
-                Run refresh on high-risk profiles before leadership meetings.
-              </p>
-            </div>
+
+            <span className="inline-flex items-center gap-1.5 text-[12px] text-[var(--sahay-muted)]">
+              <ShieldCheck className="w-4 h-4 text-[var(--sahay-primary)]" />
+              Evidence-backed signals only · Human review mandatory
+            </span>
           </div>
-        </section>
-      </div>
+
+          {employees.length === 0 ? (
+            <EmptyState
+              icon={Sparkles}
+              title="No organizational insights available yet"
+              description="Connect your HR and communication sources to generate evidence-backed insights."
+              actionLabel="Go to Integrations"
+              onAction={() => navigate("/integrations")}
+            />
+          ) : (
+            <div className="space-y-6">
+              {sections.map((section) => (
+                <section key={section.key} className="space-y-3">
+                  <h2 className="text-[16px] font-semibold text-[var(--sahay-heading)]">
+                    {section.label}
+                  </h2>
+                  {section.items.length === 0 ? (
+                    <div className="sahay-card p-5 text-[13px] text-[var(--sahay-muted)]">
+                      No elevated signals detected in this category for the current window.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {section.items.map((item) => (
+                        <InsightCard
+                          key={item.id}
+                          title={item.title}
+                          explanation={item.explanation}
+                          impact={item.impact}
+                          impactVariant={item.impactVariant}
+                          sources={item.sources}
+                          detectedAt={item.detectedAt}
+                          reviewStatus={reviewedInsights[item.id]?.status || "Pending review"}
+                          onAction={() => toggleReview(item.id)}
+                          secondaryLabel="Inspect"
+                          onSecondaryAction={() => navigate(item.targetPath)}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </section>
+              ))}
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 }

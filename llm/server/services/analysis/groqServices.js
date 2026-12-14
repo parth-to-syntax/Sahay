@@ -3,6 +3,8 @@ import { dispatchGroqJson } from "./groqDispatcher.js";
 
 import { analyzeRetentionRiskWithLLM } from "./llmRetentionRisk.js";
 import { analyzeMeetingBriefWithLLM } from "./llmMeetingBrief.js";
+import { analyzeSentimentWithDistilBert } from "./distilBertSentimentService.js";
+import { analyzePreTrainedRiskAndBurnout } from "./preTrainedRiskService.js";
 
 const TEMPERATURES = {
   sentiment: 0.1,
@@ -129,6 +131,15 @@ async function runGroqJson({ model, temperature, system, user }) {
 async function sentimentService({ unified, model }) {
   const fallback = sentimentFallback(unified);
 
+  // 1. Tier-1 In-Process Model: DistilBERT (Fast, local, zero-cost, private)
+  let distilBertResult = null;
+  try {
+    distilBertResult = await analyzeSentimentWithDistilBert(unified?.mergedContextText || "");
+  } catch (err) {
+    console.warn("[sentimentService] DistilBERT pass failed:", err?.message);
+  }
+
+  // 2. Tier-2 Escalation: Call Groq LLM for deep reasoning and root cause
   const payload = await runGroqJson({
     model,
     temperature: TEMPERATURES.sentiment,
@@ -137,11 +148,25 @@ async function sentimentService({ unified, model }) {
   });
 
   if (!payload) {
+    if (distilBertResult) {
+      return {
+        score: distilBertResult.normalizedScore,
+        trend: distilBertResult.label === "POSITIVE" ? "up" : "down",
+        emotions: distilBertResult.label === "POSITIVE" ? ["engaged", "confident"] : ["frustrated", "stressed"],
+        evidence: `DistilBERT classified as ${distilBertResult.label} with confidence ${distilBertResult.confidence}`,
+        valenceSignals: [`distilbert:${distilBertResult.label.toLowerCase()}`],
+        uncertainty: 1 - distilBertResult.confidence,
+        keyEvidence: [`Confidence: ${distilBertResult.confidence}`],
+        schemaValid: true,
+        fallbackUsed: false,
+        engine: "distilbert-in-process",
+      };
+    }
     return fallback;
   }
 
   const schemaValid = isSentimentSchemaValid(payload);
-  const safeScore = Number(payload.score ?? fallback.score);
+  const safeScore = Number(payload.score ?? (distilBertResult ? distilBertResult.normalizedScore : fallback.score));
   const safeEvidence = payload.evidence || fallback.evidence;
   const baseValence = Array.isArray(payload.valenceSignals) ? payload.valenceSignals : [];
   const valenceSignals = baseValence.length ? baseValence : fallback.valenceSignals;
@@ -156,23 +181,57 @@ async function sentimentService({ unified, model }) {
     keyEvidence: Array.isArray(payload.keyEvidence) ? payload.keyEvidence : [safeEvidence],
     schemaValid,
     fallbackUsed: !schemaValid,
+    distilBertConfidence: distilBertResult?.confidence || null,
   };
 }
 
 async function retentionService({ rawSources }) {
+  // 1. Extract unified text for in-process pre-trained evaluation
+  const mergedText = [
+    ...(rawSources?.meet?.transcript || []).map((item) => String(item.text || item.message || "")),
+    ...(rawSources?.slack?.hr_discussions || []).map((item) => String(item.text || "")),
+  ].join("\n");
+
+  // 2. Run Pre-Trained Zero-Shot NLI Burnout & Flight Risk Model (DistilBERT-MNLI)
+  let preTrainedSignals = null;
+  try {
+    preTrainedSignals = await analyzePreTrainedRiskAndBurnout(mergedText);
+  } catch (err) {
+    console.warn("[retentionService] Pre-trained risk evaluation failed:", err?.message);
+  }
+
+  // 3. Run Groq LLM for deep qualitative reasoning if API key exists
   if (process.env.GROQ_API_KEY) {
     try {
-      return await analyzeRetentionRiskWithLLM({
+      const llmResult = await analyzeRetentionRiskWithLLM({
         hrms: rawSources.hrms,
         meet: rawSources.meet,
         slack: rawSources.slack,
       });
+
+      if (llmResult && preTrainedSignals) {
+        // Enrich LLM result with pre-trained burnout metrics and signals
+        llmResult.burnoutScore = preTrainedSignals.burnoutScore;
+        llmResult.burnoutAlert = preTrainedSignals.isAlert;
+        if (Array.isArray(preTrainedSignals.topSignals) && preTrainedSignals.topSignals.length > 0) {
+          llmResult.signals = Array.from(new Set([...(llmResult.signals || []), ...preTrainedSignals.topSignals]));
+        }
+      }
+      return llmResult;
     } catch {
-      return retentionFallbackFromSources(rawSources);
+      // Fall through to pre-trained/rule-based fallback
     }
   }
 
-  return retentionFallbackFromSources(rawSources);
+  const fallback = retentionFallbackFromSources(rawSources);
+  if (preTrainedSignals) {
+    fallback.burnoutScore = preTrainedSignals.burnoutScore;
+    fallback.burnoutAlert = preTrainedSignals.isAlert;
+    fallback.riskScore = Math.max(fallback.riskScore, preTrainedSignals.flightRiskScore);
+    fallback.signals = preTrainedSignals.topSignals;
+    fallback.engine = preTrainedSignals.engine;
+  }
+  return fallback;
 }
 
 async function summarizerService({ unified, model }) {
@@ -369,9 +428,9 @@ function intentFallback(query) {
     out.employeeEmail = emailMatch[0];
   }
 
-  const scoreMatch = lower.match(/health\s*(?:>|above|over)\s*(\d{1,3})/i);
+  const scoreMatch = lower.match(/engagement\s*(?:>|above|over)\s*(\d{1,3})/i);
   if (scoreMatch) {
-    out.minHealthScore = Number(scoreMatch[1]);
+    out.minEngagementScore = Number(scoreMatch[1]);
   }
 
   return out;
@@ -382,7 +441,7 @@ async function intentExtractorService({ query, model }) {
     model,
     temperature: TEMPERATURES.intent,
     system: "Extract MongoDB-safe filter JSON only.",
-    user: `Convert user query into JSON filter with optional fields: employeeEmail, riskLevel(low|medium|high|critical), minHealthScore, maxHealthScore, keyword, limit.\nQuery: ${query}`,
+    user: `Convert user query into JSON filter with optional fields: employeeEmail, riskLevel(low|medium|high|critical), minEngagementScore, maxEngagementScore, keyword, limit.\nQuery: ${query}`,
   });
 
   return payload || intentFallback(query);
@@ -401,31 +460,61 @@ function buildTranscriptCards(rows) {
 }
 
 import { searchSimilarChunks } from "../rag/retrievalService.js";
+import { scrubPiiRegex } from "../privacy/piiScrubber.js";
 
-async function chatAssistantService({ query, rows, model }) {
+function buildRagMetadataFilters({ filter = {}, rows = [], orgId } = {}) {
+  const ragFilters = {};
+  if (orgId) {
+    ragFilters.orgId = orgId;
+  }
+  if (filter?.sourceSystem) {
+    ragFilters.sourceSystem = filter.sourceSystem;
+  }
+  if (filter?.employeeEmail) {
+    ragFilters.employeeEmail = String(filter.employeeEmail).toLowerCase();
+  } else if (Array.isArray(rows) && rows.length > 0) {
+    const emails = Array.from(
+      new Set(rows.map((r) => String(r?.employeeEmail || "").trim().toLowerCase()).filter(Boolean))
+    );
+    if (emails.length === 1) {
+      ragFilters.employeeEmail = emails[0];
+    } else if (emails.length > 1) {
+      ragFilters.employeeEmails = emails;
+    }
+  }
+  return ragFilters;
+}
+
+async function chatAssistantService({ query, rows, filter = {}, orgId, model }) {
   const cards = buildTranscriptCards(rows);
-  
-  // 1. Perform Semantic Search
+  const ragFilters = buildRagMetadataFilters({ filter, rows, orgId });
+
+  // 1. Perform Metadata-Filtered Semantic Search
   let retrievedChunks = [];
   if (query) {
     try {
-      // In a real multi-tenant app, we'd pass orgId and employeeId from the session/request
-      retrievedChunks = await searchSimilarChunks(query, {});
+      retrievedChunks = await searchSimilarChunks(query, ragFilters);
     } catch (e) {
       console.warn("[groq] RAG search failed:", e?.message);
     }
   }
 
-  // 2. Format Contexts
+  // 2. Format Contexts (with PII scrub guardrail)
   const relationalContext = rows
     .map(
       (row) =>
-        `${row.employeeName} (${row.employeeEmail}) risk=${row?.analysis?.retentionRisk?.level} health=${row?.analysis?.health?.score}`
+        `${row.employeeName} (${row.employeeEmail}) risk=${row?.analysis?.retentionRisk?.level || row?.analysis?.retentionRiskLevel || "low"} engagement=${row?.analysis?.engagementScore ?? row?.analysis?.sentiment?.score ?? 70}`
     )
     .join("\n");
 
-  const ragContext = retrievedChunks.length 
-    ? retrievedChunks.map((c, i) => `[DocumentChunk ${i+1}] ${c.text}`).join("\n\n")
+  const ragContext = retrievedChunks.length
+    ? retrievedChunks
+        .map((c, i) => {
+          const clean = scrubPiiRegex(c.text).text;
+          const src = c.sourceSystem || c.documentType || "doc";
+          return `[DocumentChunk ${i + 1} | src=${src} | score=${Number(c.score || 0).toFixed(3)}] ${clean}`;
+        })
+        .join("\n\n")
     : "No semantic context retrieved.";
 
   const fallback = {
@@ -437,8 +526,8 @@ async function chatAssistantService({ query, rows, model }) {
   const payload = await runGroqJson({
     model,
     temperature: TEMPERATURES.chat,
-    system: "You are a CHRO chat assistant. Return JSON {answer:string}.\n\nSYSTEM INSTRUCTIONS:\nAnswer using the retrieved context. Do not invent unsupported information. If the retrieved context is insufficient, say so. Prioritize retrieved evidence. Preserve uncertainty.",
-    user: `RETRIEVED CONTEXT:\n${ragContext}\n\nRELATIONAL DATA:\n${relationalContext}\n\nUSER QUESTION:\n${query}\n\nProvide concise guidance based heavily on the retrieved context.`,
+    system: "You are a CHRO Executive Intelligence Assistant specializing in workforce engagement, burnout detection, and retention flight risk. Return JSON {answer:string}.\n\nSYSTEM INSTRUCTIONS:\n1. Answer using ONLY the retrieved context and relational data.\n2. Frame workforce analysis around Engagement Score (0-100), Burnout indicators, and Retention Risk levels (low, medium, high, critical).\n3. Cite exact evidence or quotes where available. Do not invent unsupported information.\n4. If data is insufficient to answer the query, clearly state what data is missing.",
+    user: `RETRIEVED CONTEXT:\n${ragContext}\n\nRELATIONAL DATA (EMPLOYEE PROFILES):\n${relationalContext}\n\nUSER QUESTION:\n${query}\n\nProvide actionable, concise HR intelligence based heavily on the retrieved context.`,
   });
 
   return {

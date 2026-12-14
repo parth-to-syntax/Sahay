@@ -1,119 +1,198 @@
-import { useEffect, useMemo, useState } from "react";
-import { Calendar as CalendarIcon, Clock, Users, ArrowRight, Lightbulb, CheckCircle2, ChevronLeft, ChevronRight, Loader2, ShieldAlert, RefreshCw } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
-  getMeetingTranscript,
+  Calendar as CalendarIcon,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  RefreshCw,
+  UserCheck,
+} from "lucide-react";
+import {
   getUpcomingBrief,
+  getMeetingTranscript,
   listMeetings,
   refreshGoogleCalendarMeetings,
   syncCalendarEventsIngest,
   syncFirefliesTranscripts,
 } from "../lib/api";
+import { useSaas } from "../context/SaasContext";
+import { DEMO_MEETINGS } from "../data/demoWorkspace";
+import { PageHeader } from "../components/ui/PageHeader";
+import { MeetingBrief } from "../components/ui/MeetingBrief";
+import { StatusBadge } from "../components/ui/StatusBadge";
+import { EmptyState } from "../components/ui/EmptyState";
+import { ErrorState } from "../components/ui/ErrorState";
+import { SkeletonTableRows } from "../components/ui/SkeletonLoader";
 
-// ---------- Mini Calendar ----------
-const MONTH_NAMES = ["January","February","March","April","May","June","July","August","September","October","November","December"];
-const DAY_NAMES   = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+function toMeetingMillis(meetingAt) {
+  const text = String(meetingAt || "").trim();
+  if (!text) return 0;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+    const ts = new Date(`${text}T23:59:59`).getTime();
+    return Number.isFinite(ts) ? ts : 0;
+  }
+  const ts = new Date(text).getTime();
+  return Number.isFinite(ts) ? ts : 0;
+}
+
+function getMeetingStatus(meetingAt) {
+  const ts = toMeetingMillis(meetingAt);
+  if (!ts) return "unknown";
+  return ts >= Date.now() ? "upcoming" : "past";
+}
+
+function formatNameFromEmail(emailText) {
+  const local = String(emailText || "").split("@")[0];
+  if (!local) return "";
+  return local
+    .split(/[._-]/g)
+    .map((part) => (part ? part[0].toUpperCase() + part.slice(1) : ""))
+    .join(" ");
+}
+
+function toDisplayDate(dateText) {
+  const d = new Date(dateText);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
+function toDisplayTime(dateText) {
+  const d = new Date(dateText);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+}
+
+function toSourceLabel(sourceText) {
+  const source = String(sourceText || "").toLowerCase();
+  if (source === "google_calendar") return "Google Calendar";
+  return "Intelligence";
+}
+
+function mapBriefToSummary(brief = {}) {
+  const concerns = Array.isArray(brief?.handleCarefully) ? brief.handleCarefully.join(", ") : "";
+  const career = Array.isArray(brief?.whatChangedSinceLastMeeting)
+    ? brief.whatChangedSinceLastMeeting.join(". ")
+    : "";
+  return { topics: brief?.executiveSummary || "", concerns, career };
+}
+
+function mapBriefSuggestions(brief = {}) {
+  const starters = Array.isArray(brief?.conversationStarters) ? brief.conversationStarters : [];
+  const followUps = Array.isArray(brief?.openFollowUps)
+    ? brief.openFollowUps
+        .map((item) => {
+          const owner = String(item?.owner || "").trim();
+          const task = String(item?.task || "").trim();
+          if (!owner && !task) return "";
+          return owner ? `${owner}: ${task}` : task;
+        })
+        .filter(Boolean)
+    : [];
+  return [...starters, ...followUps].slice(0, 8);
+}
 
 function MiniCalendar({ meetings, onSelectMeeting }) {
-  const today = new Date();
-  const [viewDate, setViewDate] = useState(today);
-
-  const year  = viewDate.getFullYear();
+  const [viewDate, setViewDate] = useState(() => new Date());
+  const year = viewDate.getFullYear();
   const month = viewDate.getMonth();
-
-  const firstDay    = new Date(year, month, 1).getDay();
   const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const firstDayOfWeek = new Date(year, month, 1).getDay();
 
-  const meetingMap = {};
-  meetings.forEach((m) => {
-    const d = new Date(m.date);
-    if (d.getFullYear() === year && d.getMonth() === month) {
-      const key = d.getDate();
-      meetingMap[key] = meetingMap[key] || [];
-      meetingMap[key].push(m);
-    }
-  });
+  const monthName = viewDate.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+  const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
-  const prevMonth = () => setViewDate(new Date(year, month - 1, 1));
-  const nextMonth = () => setViewDate(new Date(year, month + 1, 1));
+  const meetingMap = useMemo(() => {
+    const map = {};
+    meetings.forEach((m) => {
+      if (!m.date) return;
+      const parts = String(m.date).split("-");
+      if (parts.length !== 3) return;
+      const mYear = parseInt(parts[0], 10);
+      const mMonth = parseInt(parts[1], 10) - 1;
+      const mDay = parseInt(parts[2], 10);
+      if (mYear === year && mMonth === month) {
+        if (!map[mDay]) map[mDay] = [];
+        map[mDay].push(m);
+      }
+    });
+    return map;
+  }, [meetings, month, year]);
 
   const cells = [];
-  for (let i = 0; i < firstDay; i++) cells.push(null);
+  for (let i = 0; i < firstDayOfWeek; i++) cells.push(null);
   for (let d = 1; d <= daysInMonth; d++) cells.push(d);
 
   return (
-    <div className="select-none">
-      {/* Calendar Header */}
-      <div className="flex items-center justify-between mb-4">
-        <button onClick={prevMonth} className="p-1.5 rounded hover:bg-gray-100 transition-colors">
-          <ChevronLeft className="w-4 h-4 text-gray-500" />
+    <div>
+      <div className="flex items-center justify-between mb-2.5">
+        <button
+          type="button"
+          onClick={() => setViewDate(new Date(year, month - 1, 1))}
+          aria-label="Previous month"
+          className="p-1 rounded-md text-[var(--sahay-muted)] hover:bg-[var(--sahay-surface-secondary)]"
+        >
+          <ChevronLeft className="w-4 h-4" />
         </button>
-        <span className="text-sm font-semibold text-[#1f2937]">
-          {MONTH_NAMES[month]} {year}
-        </span>
-        <button onClick={nextMonth} className="p-1.5 rounded hover:bg-gray-100 transition-colors">
-          <ChevronRight className="w-4 h-4 text-gray-500" />
+        <span className="text-[13px] font-semibold text-[var(--sahay-heading)]">{monthName}</span>
+        <button
+          type="button"
+          onClick={() => setViewDate(new Date(year, month + 1, 1))}
+          aria-label="Next month"
+          className="p-1 rounded-md text-[var(--sahay-muted)] hover:bg-[var(--sahay-surface-secondary)]"
+        >
+          <ChevronRight className="w-4 h-4" />
         </button>
       </div>
 
-      {/* Day names */}
-      <div className="grid grid-cols-7 mb-1">
-        {DAY_NAMES.map((d) => (
-          <div key={d} className="text-center text-[10px] font-medium text-gray-400 pb-1">{d}</div>
+      <div className="grid grid-cols-7 text-center mb-1">
+        {dayNames.map((d) => (
+          <div key={d} className="text-[10.5px] font-medium text-[var(--sahay-muted)] py-1">
+            {d}
+          </div>
         ))}
       </div>
 
-      {/* Cells */}
-      <div className="grid grid-cols-7 gap-y-1">
+      <div className="grid grid-cols-7 gap-0.5 text-center">
         {cells.map((day, idx) => {
-          if (!day) return <div key={`e${idx}`} />;
-          const hasEvent = !!meetingMap[day];
+          const dayMeetings = day ? meetingMap[day] : null;
           const isToday =
-            day === today.getDate() &&
-            month === today.getMonth() &&
-            year === today.getFullYear();
+            day === new Date().getDate() &&
+            month === new Date().getMonth() &&
+            year === new Date().getFullYear();
+
           return (
-            <button
-              key={day}
-              onClick={() => hasEvent && onSelectMeeting(meetingMap[day][0])}
-              className={`relative mx-auto w-8 h-8 flex items-center justify-center rounded-full text-xs transition-colors
-                ${isToday ? "bg-[#1f7a6c] text-white font-bold" : "text-gray-700 hover:bg-gray-100"}
-                ${hasEvent && !isToday ? "font-semibold" : ""}
-              `}
+            <div
+              key={idx}
+              onClick={() => dayMeetings && dayMeetings[0] && onSelectMeeting(dayMeetings[0])}
+              className={`h-8 rounded-md flex flex-col items-center justify-center relative text-[11.5px] transition-colors ${
+                day
+                  ? dayMeetings
+                    ? "cursor-pointer bg-[var(--sahay-accent-soft)] text-[var(--sahay-primary)] font-semibold hover:opacity-85"
+                    : isToday
+                      ? "bg-[var(--sahay-surface-secondary)] text-[var(--sahay-heading)] font-semibold"
+                      : "text-[var(--sahay-body)] hover:bg-[var(--sahay-surface-secondary)]/60"
+                  : ""
+              }`}
             >
               {day}
-              {hasEvent && (
-                <span className={`absolute bottom-0.5 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full ${isToday ? "bg-white" : "bg-[#1f7a6c]"}`} />
+              {dayMeetings && (
+                <span className="w-1 h-1 rounded-full bg-[var(--sahay-primary)] absolute bottom-1" />
               )}
-            </button>
+            </div>
           );
         })}
-      </div>
-
-      {/* Event list for this month */}
-      <div className="mt-4 border-t border-gray-100 pt-3 space-y-1.5">
-        {Object.entries(meetingMap).map(([day, ms]) =>
-          ms.map((m) => (
-            <button
-              key={m.id}
-              onClick={() => onSelectMeeting(m)}
-              className="w-full text-left flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-[#1f7a6c]/5 transition-colors"
-            >
-              <span className="w-1.5 h-1.5 rounded-full bg-[#1f7a6c] flex-shrink-0" />
-              <span className="text-xs text-gray-700 truncate">{m.empName} — {m.type}</span>
-            </button>
-          ))
-        )}
-        {Object.keys(meetingMap).length === 0 && (
-          <p className="text-xs text-gray-400 text-center py-2">No meetings this month</p>
-        )}
       </div>
     </div>
   );
 }
 
-// ---------- Main Page ----------
 export function MeetingSummary() {
+  const navigate = useNavigate();
+  const { activeOrg, pushToast, markSyncedNow } = useSaas();
+  const isDemo = Boolean(activeOrg?.isDemo);
+
   const [meetings, setMeetings] = useState([]);
   const [selectedMeeting, setSelectedMeeting] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -125,27 +204,97 @@ export function MeetingSummary() {
   const [sortMode, setSortMode] = useState("logical");
   const [isCalendarSyncing, setIsCalendarSyncing] = useState(false);
   const [isTranscriptSyncing, setIsTranscriptSyncing] = useState(false);
-  const [syncNotice, setSyncNotice] = useState("");
 
-  function toMeetingMillis(meetingAt) {
-    const text = String(meetingAt || "").trim();
-    if (!text) return 0;
+  const mapRows = useCallback((rows) => {
+    const mapped = (Array.isArray(rows) ? rows : [])
+      .map((row) => {
+        const at = row.meetingAt || "";
+        const participantEmail = row.employeeEmail || row.participants?.[0] || "";
+        const brief = row.brief || null;
+        return {
+          id: row.meetingId,
+          employeeEmail: participantEmail,
+          empName: formatNameFromEmail(participantEmail) || "Participant",
+          participants: Array.isArray(row.participants) ? row.participants : [],
+          dept: row.dept || "",
+          meetingAt: at,
+          date: at ? String(at).slice(0, 10) : "",
+          displayDate: toDisplayDate(at),
+          time: toDisplayTime(at),
+          type: row.title || "1:1 Check-in",
+          transcript: Array.isArray(row.transcript) ? row.transcript : [],
+          aiSummary: brief
+            ? {
+                topics: brief.executiveSummary || row.summary || "",
+                concerns: Array.isArray(brief.handleCarefully) ? brief.handleCarefully.join(", ") : "",
+                career: Array.isArray(brief.whatChangedSinceLastMeeting)
+                  ? brief.whatChangedSinceLastMeeting.join(". ")
+                  : "",
+              }
+            : {
+                topics: row.summary || "",
+                concerns: "",
+                career: "",
+              },
+          suggestions: brief ? mapBriefSuggestions(brief) : [],
+          brief,
+          source: String(row.source || "llm").toLowerCase(),
+          sourceLabel: toSourceLabel(row.source),
+        };
+      })
+      .filter((row) => row.id);
 
-    if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
-      const endOfDay = new Date(`${text}T23:59:59`);
-      const ts = endOfDay.getTime();
-      return Number.isFinite(ts) ? ts : 0;
+    const seen = new Set();
+    return mapped.filter((row) => {
+      const key = `${String(row.employeeEmail || "").toLowerCase()}|${row.date}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, []);
+
+  const loadMeetings = useCallback(async () => {
+    setIsLoading(true);
+    setError("");
+
+    if (isDemo) {
+      const deduped = mapRows(DEMO_MEETINGS);
+      setMeetings(deduped);
+      setSelectedMeeting(deduped[0] || null);
+      setIsLoading(false);
+      return;
     }
 
-    const ts = new Date(text).getTime();
-    return Number.isFinite(ts) ? ts : 0;
-  }
+    try {
+      let rows = [];
+      try {
+        const refreshed = await refreshGoogleCalendarMeetings({
+          pastDays: 1,
+          futureDays: 14,
+          limit: 30,
+        });
+        rows = Array.isArray(refreshed?.data) ? refreshed.data : [];
+      } catch {
+        rows = [];
+      }
+      if (!rows.length) {
+        rows = await listMeetings({ limit: 30 });
+      }
+      const deduped = mapRows(rows);
+      setMeetings(deduped);
+      setSelectedMeeting(deduped[0] || null);
+    } catch (err) {
+      setMeetings([]);
+      setSelectedMeeting(null);
+      setError(err?.message || "Unable to load live meetings");
+    } finally {
+      setIsLoading(false);
+    }
+  }, [isDemo, mapRows]);
 
-  function getMeetingStatus(meetingAt) {
-    const ts = toMeetingMillis(meetingAt);
-    if (!ts) return "unknown";
-    return ts >= Date.now() ? "upcoming" : "past";
-  }
+  useEffect(() => {
+    loadMeetings();
+  }, [loadMeetings]);
 
   const filteredMeetings = useMemo(() => {
     const rows = meetings
@@ -162,16 +311,8 @@ export function MeetingSummary() {
     rows.sort((a, b) => {
       const aTs = toMeetingMillis(a.meetingAt);
       const bTs = toMeetingMillis(b.meetingAt);
-
-      if (sortMode === "date-asc") {
-        return aTs - bTs;
-      }
-
-      if (sortMode === "date-desc") {
-        return bTs - aTs;
-      }
-
-      // Logical order: upcoming first (soonest first), then past (most recent first).
+      if (sortMode === "date-asc") return aTs - bTs;
+      if (sortMode === "date-desc") return bTs - aTs;
       const aUpcoming = a.status === "upcoming";
       const bUpcoming = b.status === "upcoming";
       if (aUpcoming && !bUpcoming) return -1;
@@ -179,7 +320,6 @@ export function MeetingSummary() {
       if (aUpcoming && bUpcoming) return aTs - bTs;
       return bTs - aTs;
     });
-
     return rows;
   }, [meetings, sourceFilter, sortMode, statusFilter]);
 
@@ -194,207 +334,62 @@ export function MeetingSummary() {
   }, [meetings]);
 
   useEffect(() => {
-    let isMounted = true;
-
-    function formatNameFromEmail(emailText) {
-      const local = String(emailText || "").split("@")[0];
-      if (!local) return "";
-      return local
-        .split(/[._-]/g)
-        .map((part) => (part ? part[0].toUpperCase() + part.slice(1) : ""))
-        .join(" ");
-    }
-
-    function toDisplayDate(dateText) {
-      const d = new Date(dateText);
-      if (Number.isNaN(d.getTime())) return "";
-      return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
-    }
-
-    function toDisplayTime(dateText) {
-      const d = new Date(dateText);
-      if (Number.isNaN(d.getTime())) return "";
-      return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-    }
-
-    function toSourceLabel(sourceText) {
-      const source = String(sourceText || "").toLowerCase();
-      if (source === "google_calendar") return "Google Calendar";
-      return "Intelligence";
-    }
-
-    async function loadMeetings() {
-      try {
-        setIsLoading(true);
-        setError("");
-
-        let rows = [];
-        try {
-          const refreshed = await refreshGoogleCalendarMeetings({
-            pastDays: 1,
-            futureDays: 14,
-            limit: 30,
-          });
-          rows = Array.isArray(refreshed?.data) ? refreshed.data : [];
-        } catch (_refreshErr) {
-          rows = [];
-        }
-
-        if (!rows.length) {
-          rows = await listMeetings({ limit: 30 });
-        }
-
-        if (!isMounted) return;
-
-        const mapped = rows
-          .map((row) => {
-            const at = row.meetingAt || "";
-            const participantEmail = row.employeeEmail || row.participants?.[0] || "";
-
-            return {
-              id: row.meetingId,
-              employeeEmail: participantEmail,
-              empName: formatNameFromEmail(participantEmail),
-              participants: Array.isArray(row.participants) ? row.participants : [],
-              dept: "",
-              meetingAt: at,
-              date: at ? String(at).slice(0, 10) : "",
-              displayDate: toDisplayDate(at),
-              time: toDisplayTime(at),
-              type: row.title || "",
-              transcript: [],
-              aiSummary: {
-                topics: row.summary || "",
-                concerns: "",
-                career: "",
-              },
-              suggestions: [],
-              brief: null,
-              source: String(row.source || "llm").toLowerCase(),
-              sourceLabel: toSourceLabel(row.source),
-            };
-          })
-          .filter((row) => row.id);
-
-        const seen = new Set();
-        const deduped = mapped.filter((row) => {
-          const key = `${String(row.employeeEmail || "").toLowerCase()}|${row.date}`;
-          if (seen.has(key)) return false;
-          seen.add(key);
-          return true;
-        });
-
-        setMeetings(deduped);
-        setSelectedMeeting(deduped[0] || null);
-      } catch (err) {
-        if (!isMounted) return;
-        setMeetings([]);
-        setSelectedMeeting(null);
-        setError(err?.message || "Unable to load live meetings");
-      } finally {
-        if (isMounted) setIsLoading(false);
-      }
-    }
-
-    loadMeetings();
-    return () => {
-      isMounted = false;
-    };
-  }, []);
-
-  useEffect(() => {
     if (!filteredMeetings.length) {
       setSelectedMeeting(null);
       return;
     }
-
     const stillVisible = selectedMeeting
       ? filteredMeetings.some((meeting) => meeting.id === selectedMeeting.id)
       : false;
-
-    if (!stillVisible) {
-      setSelectedMeeting(filteredMeetings[0]);
-    }
+    if (!stillVisible) setSelectedMeeting(filteredMeetings[0]);
   }, [filteredMeetings, selectedMeeting]);
 
   useEffect(() => {
+    if (isDemo || !selectedMeeting?.id) return;
     let isMounted = true;
-
     async function hydrateTranscript() {
-      if (!selectedMeeting?.id) return;
       try {
         const details = await getMeetingTranscript(selectedMeeting.id);
         if (!isMounted) return;
-
         const transcriptLines = Array.isArray(details?.transcript)
           ? details.transcript.map((line) => ({
               speaker: line?.speaker || line?.role || "Participant",
               text: line?.text || line?.message || "",
             }))
           : [];
-
-        setSelectedMeeting((prev) => ({
-          ...prev,
-          transcript: transcriptLines.length ? transcriptLines : prev.transcript,
-          aiSummary: {
-            topics: details?.summary || prev.aiSummary.topics,
-            concerns: prev.aiSummary.concerns,
-            career: prev.aiSummary.career,
-          },
-        }));
-      } catch (_err) {
-        // Keep current UI state when transcript endpoint is unavailable.
+        setSelectedMeeting((prev) =>
+          prev && prev.id === selectedMeeting.id
+            ? {
+                ...prev,
+                transcript: transcriptLines.length ? transcriptLines : prev.transcript,
+                aiSummary: {
+                  ...prev.aiSummary,
+                  topics: details?.summary || prev.aiSummary.topics,
+                },
+              }
+            : prev
+        );
+      } catch {
+        // Keep current UI state when transcript endpoint returns 404/empty.
       }
     }
-
     hydrateTranscript();
     return () => {
       isMounted = false;
     };
-  }, [selectedMeeting?.id]);
+  }, [isDemo, selectedMeeting?.id]);
 
   useEffect(() => {
+    if (isDemo || !selectedMeeting?.employeeEmail) {
+      setBriefNotice("");
+      return;
+    }
     let isMounted = true;
-
-    function mapBriefToSummary(brief = {}) {
-      const concerns = Array.isArray(brief?.handleCarefully) ? brief.handleCarefully.join(", ") : "";
-      const career = Array.isArray(brief?.whatChangedSinceLastMeeting)
-        ? brief.whatChangedSinceLastMeeting.join(", ")
-        : "";
-
-      return {
-        topics: brief?.executiveSummary || "",
-        concerns,
-        career,
-      };
-    }
-
-    function mapBriefSuggestions(brief = {}) {
-      const starters = Array.isArray(brief?.conversationStarters) ? brief.conversationStarters : [];
-      const followUps = Array.isArray(brief?.openFollowUps)
-        ? brief.openFollowUps
-            .map((item) => {
-              const owner = String(item?.owner || "").trim();
-              const task = String(item?.task || "").trim();
-              if (!owner && !task) return "";
-              return owner ? `${owner}: ${task}` : task;
-            })
-            .filter(Boolean)
-        : [];
-
-      return [...starters, ...followUps].slice(0, 6);
-    }
+    const meetingId = selectedMeeting.id;
 
     async function hydrateBrief() {
-      if (!selectedMeeting?.employeeEmail) {
-        setBriefNotice("");
-        return;
-      }
-
-      const meetingId = selectedMeeting.id;
       setIsBriefLoading(true);
       setBriefNotice("");
-
       try {
         const participantEmails = Array.isArray(selectedMeeting?.participants)
           ? selectedMeeting.participants
@@ -424,42 +419,38 @@ export function MeetingSummary() {
           "";
 
         if (!brief) {
-          setSelectedMeeting((prev) => {
-            if (!prev || prev.id !== meetingId) return prev;
-            return {
-              ...prev,
-              brief: {
-                ...(prev.brief || {}),
-                participantInsights,
-              },
-            };
-          });
-          setBriefNotice(message || "Brief generation was queued. Select this meeting again after a short delay.");
+          setSelectedMeeting((prev) =>
+            prev && prev.id === meetingId
+              ? { ...prev, brief: { ...(prev.brief || {}), participantInsights } }
+              : prev
+          );
+          setBriefNotice(message || "Brief generation is queued. Select this meeting again shortly.");
           return;
         }
 
         const mappedSummary = mapBriefToSummary(brief);
         const suggestions = mapBriefSuggestions(brief);
-
-        setSelectedMeeting((prev) => {
-          if (!prev || prev.id !== meetingId) return prev;
-          return {
-            ...prev,
-            aiSummary: {
-              topics: mappedSummary.topics || prev.aiSummary.topics,
-              concerns: mappedSummary.concerns,
-              career: mappedSummary.career,
-            },
-            suggestions,
-            brief: {
-              healthBand: brief?.healthBand || "",
-              recommendedTone: brief?.recommendedTone || "",
-              relationshipStatus,
-              participantInsights,
-            },
-          };
-        });
-      } catch (_err) {
+        setSelectedMeeting((prev) =>
+          prev && prev.id === meetingId
+            ? {
+                ...prev,
+                aiSummary: {
+                  topics: mappedSummary.topics || prev.aiSummary.topics,
+                  concerns: mappedSummary.concerns,
+                  career: mappedSummary.career,
+                },
+                suggestions,
+                brief: {
+                  ...brief,
+                  healthBand: brief?.healthBand || "",
+                  recommendedTone: brief?.recommendedTone || "",
+                  relationshipStatus,
+                  participantInsights,
+                },
+              }
+            : prev
+        );
+      } catch {
         if (!isMounted) return;
         setBriefNotice("Unable to fetch upcoming brief guidance right now.");
       } finally {
@@ -471,380 +462,377 @@ export function MeetingSummary() {
     return () => {
       isMounted = false;
     };
-  }, [selectedMeeting?.id, selectedMeeting?.employeeEmail, selectedMeeting?.meetingAt]);
+  }, [isDemo, selectedMeeting?.id, selectedMeeting?.employeeEmail, selectedMeeting?.meetingAt, selectedMeeting?.participants]);
 
   async function handleCalendarSync() {
+    if (isDemo) {
+      pushToast({
+        title: "Sample Demo Workspace",
+        description: "Switch to a Live Organization in the sidebar to trigger Google Calendar ingestion.",
+        variant: "info",
+      });
+      return;
+    }
     try {
       setIsCalendarSyncing(true);
-      setSyncNotice("");
-      setError("");
-
       const ingest = await syncCalendarEventsIngest({
         calendarId: "primary",
         pastDays: 1,
         futureDays: 14,
       });
-
-      setSyncNotice(
-        `Calendar sync completed. Stored ${Number(ingest?.eventsStored || 0)} events and updated ${Number(ingest?.participantsStored || 0)} participant links.`
-      );
+      markSyncedNow();
+      pushToast({
+        title: "Calendar sync completed",
+        description: `Stored ${Number(ingest?.eventsStored || 0)} events and ${Number(ingest?.participantsStored || 0)} participant links.`,
+        variant: "success",
+      });
+      loadMeetings();
     } catch (err) {
-      setSyncNotice(`Calendar sync failed: ${err?.message || "Unknown error"}`);
+      pushToast({
+        title: "Calendar sync failed",
+        description: err?.message || "Verify Google Calendar OAuth configuration.",
+        variant: "danger",
+      });
     } finally {
       setIsCalendarSyncing(false);
     }
   }
 
   async function handleTranscriptSync() {
+    if (isDemo) {
+      pushToast({
+        title: "Sample Demo Workspace",
+        description: "Switch to a Live Organization to ingest Fireflies transcripts.",
+        variant: "info",
+      });
+      return;
+    }
     try {
       setIsTranscriptSyncing(true);
-      setSyncNotice("");
-      setError("");
-
-      const ingest = await syncFirefliesTranscripts({
-        syncHrToCalendar: true,
-        limit: 100,
+      const ingest = await syncFirefliesTranscripts({ syncHrToCalendar: true, limit: 100 });
+      markSyncedNow();
+      pushToast({
+        title: "Transcript sync completed",
+        description: `Processed ${Number(ingest?.transcriptsSeen || 0)} transcripts and updated ${Number(ingest?.meetingsUpserted || 0)} meetings.`,
+        variant: "success",
       });
-
-      setSyncNotice(
-        `Transcript sync completed. Processed ${Number(ingest?.transcriptsSeen || 0)} transcripts and updated ${Number(ingest?.meetingsUpserted || 0)} meetings.`
-      );
+      loadMeetings();
     } catch (err) {
-      setSyncNotice(`Transcript sync failed: ${err?.message || "Unknown error"}`);
+      pushToast({
+        title: "Transcript sync failed",
+        description: err?.message || "Unable to pull transcripts.",
+        variant: "danger",
+      });
     } finally {
       setIsTranscriptSyncing(false);
     }
   }
 
+  async function handleCopyBrief() {
+    if (!selectedMeeting) return;
+    const text = [
+      `Pre-Meeting Brief: ${selectedMeeting.empName} — ${selectedMeeting.type}`,
+      `Date: ${selectedMeeting.displayDate} ${selectedMeeting.time}`,
+      "",
+      `Executive Summary: ${selectedMeeting.aiSummary?.topics || "N/A"}`,
+      selectedMeeting.aiSummary?.career ? `Changes Since Last Meeting: ${selectedMeeting.aiSummary.career}` : "",
+      selectedMeeting.aiSummary?.concerns ? `Sensitivity Topics: ${selectedMeeting.aiSummary.concerns}` : "",
+      "",
+      "Conversation Starters & Follow-Ups:",
+      ...(selectedMeeting.suggestions || []).map((s) => `- ${s}`),
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    try {
+      await navigator.clipboard.writeText(text);
+      pushToast({ title: "Meeting brief copied", variant: "success" });
+    } catch {
+      pushToast({ title: "Clipboard permission blocked", variant: "warning" });
+    }
+  }
+
+  function handleExportBrief() {
+    if (!selectedMeeting) return;
+    const blob = new Blob([JSON.stringify(selectedMeeting, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `sahay-brief-${selectedMeeting.id}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    pushToast({ title: "Brief exported as JSON", variant: "success" });
+  }
+
+  const openFollowUps = Array.isArray(selectedMeeting?.brief?.openFollowUps)
+    ? selectedMeeting.brief.openFollowUps
+    : [];
+  const participantInsights = Array.isArray(selectedMeeting?.brief?.participantInsights)
+    ? selectedMeeting.brief.participantInsights
+    : [];
+
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-[#1f2937]">Meeting Summary</h1>
-        <p className="text-gray-500 mt-1">
-          Review AI-generated insights and transcripts from past conversations.
-        </p>
-        <div className="mt-4 flex flex-wrap items-center gap-2">
-          <button
-            onClick={handleCalendarSync}
-            disabled={isCalendarSyncing || isTranscriptSyncing}
-            className="inline-flex items-center gap-2 rounded-lg bg-[#1f7a6c] text-white px-3 py-2 text-sm font-medium hover:bg-[#165a50] disabled:opacity-60 disabled:cursor-not-allowed"
-          >
-            {isCalendarSyncing ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
-            Sync Calendar
-          </button>
-
-          <button
-            onClick={handleTranscriptSync}
-            disabled={isTranscriptSyncing || isCalendarSyncing}
-            className="inline-flex items-center gap-2 rounded-lg bg-[#0f766e] text-white px-3 py-2 text-sm font-medium hover:bg-[#115e59] disabled:opacity-60 disabled:cursor-not-allowed"
-          >
-            {isTranscriptSyncing ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
-            Sync Transcripts
-          </button>
-        </div>
-      </div>
-
-      {syncNotice && (
-        <div className="text-sm text-[#0f5132] bg-[#d1e7dd] border border-[#badbcc] px-4 py-2 rounded-lg">
-          {syncNotice}
-        </div>
-      )}
+      <PageHeader
+        title="Meeting Intelligence"
+        subtitle="Prepare for upcoming 1:1s with executive briefs, open commitments, and verified transcript context."
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={handleCalendarSync}
+              disabled={isCalendarSyncing || isTranscriptSyncing}
+              className="sahay-btn-secondary inline-flex items-center gap-1.5 px-3 py-2 disabled:opacity-60"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isCalendarSyncing ? "animate-spin" : ""}`} />
+              Sync Calendar
+            </button>
+            <button
+              type="button"
+              onClick={handleTranscriptSync}
+              disabled={isTranscriptSyncing || isCalendarSyncing}
+              className="sahay-btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 disabled:opacity-60"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isTranscriptSyncing ? "animate-spin" : ""}`} />
+              Sync Transcripts
+            </button>
+          </>
+        }
+      />
 
       {error && (
-        <div className="text-sm text-amber-700 bg-amber-50 border border-amber-200 px-4 py-2 rounded-lg">
-          Live meeting service unavailable: {error}.
-        </div>
+        <ErrorState
+          title="Unable to sync live meeting schedule"
+          message={`${error}. Verify backend & Google Calendar connectivity in Integrations.`}
+          onRetry={loadMeetings}
+        />
       )}
 
-      {isLoading && <div className="text-sm text-gray-500">Loading meetings...</div>}
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6" style={{ minHeight: "600px" }}>
-        {/* LEFT — Calendar + meeting list */}
-        <div className="col-span-1 surface-card rounded-2xl overflow-hidden flex flex-col">
-          <div className="p-4 border-b border-[#dbe5e8] bg-[linear-gradient(180deg,#f5fafb_0%,#edf5f7_100%)] font-semibold text-gray-700 flex items-center text-sm">
-            <CalendarIcon className="w-4 h-4 mr-2 text-[#1f7a6c]" /> Calendar
-          </div>
-          <div className="px-4 pt-3 pb-2 border-b border-gray-100 space-y-2">
-            <div className="flex flex-wrap gap-1.5">
-              <button
-                onClick={() => setStatusFilter("all")}
-                className={`text-[11px] px-2 py-1 rounded-md font-medium ${
-                  statusFilter === "all" ? "bg-[#1f7a6c] text-white" : "bg-gray-100 text-gray-600"
-                }`}
-              >
-                All ({meetingStats.all})
-              </button>
-              <button
-                onClick={() => setStatusFilter("upcoming")}
-                className={`text-[11px] px-2 py-1 rounded-md font-medium ${
-                  statusFilter === "upcoming" ? "bg-[#0f766e] text-white" : "bg-[#e6fffb] text-[#0f766e]"
-                }`}
-              >
-                Upcoming ({meetingStats.upcoming})
-              </button>
-              <button
-                onClick={() => setStatusFilter("past")}
-                className={`text-[11px] px-2 py-1 rounded-md font-medium ${
-                  statusFilter === "past" ? "bg-[#7c2d12] text-white" : "bg-[#fff7ed] text-[#7c2d12]"
-                }`}
-              >
-                Past ({meetingStats.past})
-              </button>
+      {isLoading ? (
+        <SkeletonTableRows rows={5} cols={3} />
+      ) : meetings.length === 0 ? (
+        <EmptyState
+          icon={CalendarIcon}
+          title="No meetings indexed yet"
+          description="Connect Google Calendar or Fireflies to pull upcoming 1:1 schedules and historical conversation summaries."
+          actionLabel="Open Integrations"
+          onAction={() => navigate("/integrations")}
+        />
+      ) : (
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+          {/* LEFT — Calendar & Upcoming/Past Queue */}
+          <section className="xl:col-span-4 sahay-card overflow-hidden flex flex-col">
+            <div className="px-4 py-3 border-b border-[var(--sahay-border)] bg-[var(--sahay-surface-secondary)] flex items-center justify-between">
+              <span className="inline-flex items-center gap-2 text-[13px] font-semibold text-[var(--sahay-heading)]">
+                <CalendarIcon className="w-4 h-4 text-[var(--sahay-primary)]" />
+                Upcoming &amp; Recent 1:1s
+              </span>
+              <span className="text-[11.5px] text-[var(--sahay-muted)] tabular-nums">
+                {filteredMeetings.length} shown
+              </span>
             </div>
-            <div className="grid grid-cols-2 gap-2">
-              <select
-                value={sourceFilter}
-                onChange={(e) => setSourceFilter(e.target.value)}
-                className="text-xs border border-gray-200 rounded-md px-2 py-1.5 bg-white text-gray-700"
-              >
-                <option value="all">All sources</option>
-                <option value="google_calendar">Google Calendar</option>
-                <option value="llm">Intelligence</option>
-              </select>
-              <select
-                value={sortMode}
-                onChange={(e) => setSortMode(e.target.value)}
-                className="text-xs border border-gray-200 rounded-md px-2 py-1.5 bg-white text-gray-700"
-              >
-                <option value="logical">Logical order</option>
-                <option value="date-asc">Date ascending</option>
-                <option value="date-desc">Date descending</option>
-              </select>
-            </div>
-          </div>
-          <div className="p-4">
-            <MiniCalendar meetings={filteredMeetings} onSelectMeeting={setSelectedMeeting} />
-          </div>
 
-          {/* Scrollable meeting cards below the calendar */}
-          <div className="border-t border-gray-100 overflow-y-auto flex-1 p-2 space-y-1.5">
-            {filteredMeetings.map((m) => (
-              <button
-                key={m.id}
-                onClick={() => setSelectedMeeting(m)}
-                className={`w-full text-left p-3 rounded-lg border transition-all ${
-                  selectedMeeting?.id === m.id
-                    ? "border-[#1f7a6c] bg-[#1f7a6c]/5"
-                    : "border-transparent hover:border-gray-200 hover:bg-gray-50"
-                }`}
-              >
-                <div className="text-sm font-semibold text-[#1f2937]">{m.empName}</div>
-                <div className="text-xs text-gray-400 mt-0.5 flex items-center">
-                  <Clock className="w-3 h-3 mr-1" /> {m.displayDate} · {m.time}
-                </div>
-                <div className="mt-1.5 flex items-center gap-1.5">
-                  <div
-                    className={`inline-flex text-[10px] px-2 py-0.5 rounded font-semibold ${
-                      m.status === "upcoming" ? "bg-[#e6fffb] text-[#0f766e]" : "bg-[#fff7ed] text-[#7c2d12]"
-                    }`}
-                  >
-                    {m.status === "upcoming" ? "Upcoming" : "Past"}
-                  </div>
-                  <div className="inline-flex bg-gray-100 text-gray-700 text-[10px] px-2 py-0.5 rounded font-medium">
-                    {m.type}
-                  </div>
-                  <div
-                    className={`inline-flex text-[10px] px-2 py-0.5 rounded font-medium ${
-                      m.source === "google_calendar"
-                        ? "bg-[#d9f0ff] text-[#0c4a6e]"
-                        : "bg-[#e8f7f1] text-[#165a50]"
-                    }`}
-                  >
-                    {m.sourceLabel}
-                  </div>
-                </div>
-              </button>
-            ))}
-            {filteredMeetings.length === 0 && (
-              <div className="px-3 py-6 text-center text-sm text-gray-500">No meetings available.</div>
-            )}
-          </div>
-        </div>
-
-        {/* RIGHT — Details panel */}
-        <div className="col-span-1 lg:col-span-2 surface-card rounded-2xl flex flex-col overflow-hidden">
-          {!selectedMeeting ? (
-            <div className="h-full flex items-center justify-center text-sm text-gray-500 p-6">
-              Select a meeting to view transcript and insights.
-            </div>
-          ) : (
-            <AnimatePresence mode="wait">
-            <motion.div
-              key={selectedMeeting.id}
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-              transition={{ duration: 0.24 }}
-              className="h-full"
-            >
-          {/* Meeting header */}
-          <div className="p-6 border-b border-[#dbe5e8] bg-[linear-gradient(180deg,#f5fafb_0%,#edf5f7_100%)]">
-            <h2 className="text-lg font-bold text-[#1f2937]">
-              {selectedMeeting.empName} — {selectedMeeting.type}
-            </h2>
-            <div className="mt-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <span
-                  className={`inline-flex text-[11px] px-2.5 py-1 rounded-md font-semibold ${
-                    selectedMeeting.source === "google_calendar"
-                      ? "bg-[#d9f0ff] text-[#0c4a6e]"
-                      : "bg-[#e8f7f1] text-[#165a50]"
-                  }`}
-                >
-                  Source: {selectedMeeting.sourceLabel || "Intelligence"}
-                </span>
-                <span
-                  className={`inline-flex text-[11px] px-2.5 py-1 rounded-md font-semibold ${
-                    getMeetingStatus(selectedMeeting.meetingAt) === "upcoming"
-                      ? "bg-[#e6fffb] text-[#0f766e]"
-                      : "bg-[#fff7ed] text-[#7c2d12]"
-                  }`}
-                >
-                  {getMeetingStatus(selectedMeeting.meetingAt) === "upcoming" ? "Upcoming" : "Past"}
-                </span>
-              </div>
-            </div>
-            <div className="flex gap-4 mt-1 text-gray-500 text-sm">
-              <span className="flex items-center"><Users className="w-4 h-4 mr-1" />{selectedMeeting.dept}</span>
-              <span className="flex items-center"><CalendarIcon className="w-4 h-4 mr-1" />{selectedMeeting.displayDate} · {selectedMeeting.time}</span>
-            </div>
-          </div>
-
-          <div className="flex-1 overflow-y-auto p-6 space-y-8">
-            {/* AI Summary */}
-            <section className="bg-[linear-gradient(180deg,#f7fbfc_0%,#eef6f4_100%)] p-5 rounded-xl border border-[#dbe5e8]">
-              <h3 className="text-sm font-bold text-[#1f2937] mb-3 flex items-center">
-                <Lightbulb className="w-4 h-4 text-[#f59e0b] mr-2" /> AI Summary Insights
-              </h3>
-
-              {isBriefLoading && (
-                <div className="mb-3 inline-flex items-center gap-2 text-xs text-[#1f7a6c] bg-[#1f7a6c]/10 border border-[#1f7a6c]/20 rounded-md px-2 py-1">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" /> Refreshing meeting brief guidance...
-                </div>
-              )}
-
-              {briefNotice && (
-                <div className="mb-3 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">
-                  {briefNotice}
-                </div>
-              )}
-
-              {selectedMeeting.brief && (
-                <div className="mb-4 grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-                  <div className="rounded-md border border-gray-200 bg-white px-3 py-2">
-                    <div className="text-gray-500">Health Band</div>
-                    <div className="font-semibold text-[#1f2937]">{selectedMeeting.brief.healthBand || "Unknown"}</div>
-                  </div>
-                  <div className="rounded-md border border-gray-200 bg-white px-3 py-2">
-                    <div className="text-gray-500">Recommended Tone</div>
-                    <div className="font-semibold text-[#1f2937]">{selectedMeeting.brief.recommendedTone || "Supportive"}</div>
-                  </div>
-                  <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2">
-                    <div className="text-amber-700 inline-flex items-center gap-1"><ShieldAlert className="w-3.5 h-3.5" /> Relationship Status</div>
-                    <div className="font-semibold text-amber-800">{selectedMeeting.brief.relationshipStatus || "Stable"}</div>
-                  </div>
-                </div>
-              )}
-
-              {Array.isArray(selectedMeeting?.brief?.participantInsights) && selectedMeeting.brief.participantInsights.length > 0 && (
-                <div className="mb-4">
-                  <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-2">
-                    Participant AI + Past Meeting Insights
-                  </h4>
-                  <div className="space-y-2">
-                    {selectedMeeting.brief.participantInsights.map((insight, idx) => {
-                      const recentMeetings = Array.isArray(insight?.pastMeetingInsights?.recentMeetings)
-                        ? insight.pastMeetingInsights.recentMeetings
-                        : [];
-
-                      return (
-                        <div key={insight?.employeeEmail || `participant-${idx}`} className="rounded-md border border-gray-200 bg-white px-3 py-2">
-                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-                            <span className="font-semibold text-[#1f2937]">{insight?.employeeEmail || "Unknown"}</span>
-                            <span className="text-gray-500">Health: {insight?.profileAnalysis?.healthScore ?? "-"}</span>
-                            <span className="text-gray-500">Risk: {insight?.profileAnalysis?.riskLevel || "-"}</span>
-                            <span className="text-gray-500">Sentiment: {insight?.profileAnalysis?.sentimentScore ?? "-"}</span>
-                            <span className="text-gray-500">
-                              Past meetings: {insight?.pastMeetingInsights?.totalPastMeetings ?? 0}
-                            </span>
-                          </div>
-                          {recentMeetings.length > 0 && (
-                            <ul className="mt-2 space-y-1 text-xs text-gray-600 list-disc pl-4">
-                              {recentMeetings.map((meeting) => (
-                                <li key={meeting?.meetingId || `${insight?.employeeEmail}-${meeting?.meetingAt}`}>
-                                  {meeting?.meetingAt ? `${meeting.meetingAt} - ` : ""}
-                                  {meeting?.summary || meeting?.title || "Past meeting summary unavailable"}
-                                </li>
-                              ))}
-                            </ul>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              <ul className="space-y-3">
+            <div className="p-3.5 border-b border-[var(--sahay-border)] space-y-2.5">
+              <div className="flex flex-wrap gap-1.5">
                 {[
-                  ["Topics",   selectedMeeting.aiSummary.topics],
-                  ["Concerns", selectedMeeting.aiSummary.concerns],
-                  ["Career",   selectedMeeting.aiSummary.career],
-                ].map(([label, text]) => (
-                  <li key={label} className="flex items-start text-sm text-gray-700">
-                    <span className="block w-20 flex-shrink-0 font-semibold text-gray-900">{label}</span>
-                    <span>{text}</span>
-                  </li>
-                ))}
-              </ul>
-            </section>
-
-            {/* Follow-up suggestions */}
-            <section>
-              <h3 className="text-sm font-bold text-[#1f2937] mb-3 flex items-center">
-                <CheckCircle2 className="w-4 h-4 text-[#1f7a6c] mr-2" /> Recommended Follow-up Questions
-              </h3>
-              <div className="space-y-2">
-                {selectedMeeting.suggestions.map((q, i) => (
-                  <div
-                    key={i}
-                    className="flex items-start p-3 bg-[#1f7a6c]/5 border border-[#1f7a6c]/20 rounded-lg text-sm text-[#165a50]"
+                  { id: "all", label: `All (${meetingStats.all})` },
+                  { id: "upcoming", label: `Upcoming (${meetingStats.upcoming})` },
+                  { id: "past", label: `Past (${meetingStats.past})` },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setStatusFilter(tab.id)}
+                    className={`px-2.5 py-1 rounded-md text-[11.5px] font-medium transition-colors ${
+                      statusFilter === tab.id
+                        ? "bg-[var(--sahay-primary)] text-[var(--sahay-primary-fg)]"
+                        : "bg-[var(--sahay-surface-secondary)] text-[var(--sahay-body)] hover:text-[var(--sahay-heading)]"
+                    }`}
                   >
-                    <ArrowRight className="w-4 h-4 mr-2 mt-0.5 flex-shrink-0" />
-                    &ldquo;{q}&rdquo;
-                  </div>
+                    {tab.label}
+                  </button>
                 ))}
-                {selectedMeeting.suggestions.length === 0 && (
-                  <div className="text-sm text-gray-500">No follow-up suggestions available.</div>
-                )}
               </div>
-            </section>
 
-            {/* Transcript */}
-            <section>
-              <h3 className="text-sm font-bold text-gray-700 mb-3">Meeting Transcript</h3>
-              <div className="h-64 overflow-y-auto bg-gray-50 border border-gray-200 rounded-lg p-4 font-mono text-sm text-gray-600 space-y-4">
-                {selectedMeeting.transcript.map((line, i) => (
-                  <p key={i}>
-                    <span className={`font-bold pr-2 ${line.speaker === "HR" ? "text-[#1f7a6c]" : "text-gray-800"}`}>
-                      {line.speaker}:
-                    </span>
-                    {line.text}
-                  </p>
-                ))}
-                {selectedMeeting.transcript.length === 0 ? (
-                  <p className="italic text-center text-gray-400 mt-4">No transcript available.</p>
-                ) : (
-                  <p className="italic text-center text-gray-400 mt-4">End of transcript</p>
-                )}
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  value={sourceFilter}
+                  onChange={(e) => setSourceFilter(e.target.value)}
+                  className="sahay-input px-2.5 py-1.5 text-[12px]"
+                  aria-label="Filter by source"
+                >
+                  <option value="all">All sources</option>
+                  <option value="google_calendar">Google Calendar</option>
+                  <option value="llm">Intelligence</option>
+                </select>
+                <select
+                  value={sortMode}
+                  onChange={(e) => setSortMode(e.target.value)}
+                  className="sahay-input px-2.5 py-1.5 text-[12px]"
+                  aria-label="Sort meetings"
+                >
+                  <option value="logical">Upcoming first</option>
+                  <option value="date-asc">Date ascending</option>
+                  <option value="date-desc">Date descending</option>
+                </select>
               </div>
-            </section>
-          </div>
-            </motion.div>
-            </AnimatePresence>
-          )}
+            </div>
+
+            <div className="p-3.5 border-b border-[var(--sahay-border)]">
+              <MiniCalendar meetings={filteredMeetings} onSelectMeeting={setSelectedMeeting} />
+            </div>
+
+            <div className="max-h-[380px] overflow-y-auto p-2 space-y-1.5">
+              {filteredMeetings.map((m) => {
+                const isSelected = selectedMeeting?.id === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setSelectedMeeting(m)}
+                    className={`w-full text-left p-3 rounded-lg border transition-colors ${
+                      isSelected
+                        ? "border-[var(--sahay-primary)] bg-[var(--sahay-accent-soft)]"
+                        : "border-transparent hover:border-[var(--sahay-border)] hover:bg-[var(--sahay-surface-secondary)]/60"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[13.5px] font-semibold text-[var(--sahay-heading)] truncate">
+                        {m.empName}
+                      </span>
+                      <StatusBadge variant={m.status === "upcoming" ? "primary" : "neutral"}>
+                        {m.status === "upcoming" ? "Upcoming" : "Past"}
+                      </StatusBadge>
+                    </div>
+                    <p className="text-[12px] text-[var(--sahay-body)] truncate mt-0.5">{m.type}</p>
+                    <div className="mt-1.5 flex items-center justify-between text-[11px] text-[var(--sahay-muted)]">
+                      <span className="inline-flex items-center gap-1">
+                        <Clock className="w-3 h-3" /> {m.displayDate} · {m.time}
+                      </span>
+                      <span>{m.sourceLabel}</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* CENTER — Executive Pre-Meeting Brief & Transcript */}
+          <section className="xl:col-span-5 space-y-5">
+            {isBriefLoading && (
+              <div className="sahay-card-muted px-4 py-2.5 text-[12.5px] text-[var(--sahay-muted)]">
+                Refreshing grounded pre-meeting brief...
+              </div>
+            )}
+            {briefNotice && (
+              <div className="sahay-card-muted px-4 py-2.5 text-[12.5px] text-[var(--sahay-muted)]">
+                {briefNotice}
+              </div>
+            )}
+
+            <MeetingBrief
+              meeting={selectedMeeting}
+              onCopyBrief={handleCopyBrief}
+              onExportBrief={handleExportBrief}
+            />
+
+            <div className="sahay-card p-5 space-y-3">
+              <h3 className="text-[14px] font-semibold text-[var(--sahay-heading)]">
+                Transcript Excerpt &amp; Source Notes
+              </h3>
+              {Array.isArray(selectedMeeting?.transcript) && selectedMeeting.transcript.length > 0 ? (
+                <div className="space-y-2.5 max-h-[280px] overflow-y-auto pr-1">
+                  {selectedMeeting.transcript.map((line, i) => (
+                    <div
+                      key={i}
+                      className="rounded-lg border border-[var(--sahay-border)] bg-[var(--sahay-surface-secondary)]/60 p-3 text-[12.5px]"
+                    >
+                      <span className="font-semibold text-[var(--sahay-heading)]">{line.speaker}: </span>
+                      <span className="text-[var(--sahay-body)]">{line.text}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-[13px] text-[var(--sahay-muted)]">
+                  No verbatim transcript lines attached for this meeting yet.
+                </p>
+              )}
+            </div>
+          </section>
+
+          {/* RIGHT — Open Commitments & Preparation Checklist */}
+          <section className="xl:col-span-3 space-y-5">
+            <div className="sahay-card p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-[14px] font-semibold text-[var(--sahay-heading)]">
+                  Open Commitments
+                </h3>
+                <StatusBadge variant="neutral">{openFollowUps.length}</StatusBadge>
+              </div>
+              {openFollowUps.length === 0 ? (
+                <p className="text-[12.5px] text-[var(--sahay-muted)]">
+                  No unresolved action items logged from previous meetings.
+                </p>
+              ) : (
+                <ul className="space-y-2">
+                  {openFollowUps.map((item, idx) => (
+                    <li
+                      key={idx}
+                      className="rounded-lg border border-[var(--sahay-border)] p-3 text-[12.5px] space-y-1"
+                    >
+                      <div className="inline-flex items-center gap-1.5 font-medium text-[var(--sahay-primary)]">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        {item.owner || "Owner TBD"}
+                      </div>
+                      <p className="text-[var(--sahay-body)]">{item.task}</p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div className="sahay-card p-5 space-y-3">
+              <h3 className="text-[14px] font-semibold text-[var(--sahay-heading)] flex items-center gap-1.5">
+                <UserCheck className="w-4 h-4 text-[var(--sahay-primary)]" />
+                Participant Context
+              </h3>
+              {selectedMeeting?.employeeEmail ? (
+                <div className="space-y-2.5 text-[12.5px]">
+                  <p className="text-[var(--sahay-body)]">
+                    Primary participant:{" "}
+                    <span className="font-semibold text-[var(--sahay-heading)]">
+                      {selectedMeeting.empName}
+                    </span>
+                  </p>
+                  <p className="text-[var(--sahay-muted)] break-all">{selectedMeeting.employeeEmail}</p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      navigate(`/employees/${encodeURIComponent(selectedMeeting.employeeEmail)}`)
+                    }
+                    className="sahay-btn-secondary w-full py-2 text-center"
+                  >
+                    Open 360 Employee Profile
+                  </button>
+                </div>
+              ) : null}
+
+              {participantInsights.length > 0 && (
+                <div className="pt-3 border-t border-[var(--sahay-border)] space-y-2">
+                  {participantInsights.map((insight, idx) => (
+                    <div key={idx} className="text-[12px] text-[var(--sahay-body)] sahay-card-muted p-2.5">
+                      <span className="font-semibold text-[var(--sahay-heading)] block">
+                        {insight.name || insight.email}
+                      </span>
+                      <span>{insight.summary || insight.note || "Signal context indexed"}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
         </div>
-      </div>
+      )}
     </div>
   );
 }

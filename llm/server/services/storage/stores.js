@@ -12,6 +12,7 @@ const memory = {
   systemState: [],
   chatSessions: [],
   chatMessages: [],
+  documentChunks: [],
 };
 
 let mongoClient = null;
@@ -80,6 +81,12 @@ async function initMongo({ mongoUri, mongoDbName, useMemoryStore }) {
     }
   );
   await mongoDb.collection("chat_messages").createIndex({ sessionId: 1, createdAt: 1 });
+  await mongoDb.collection("document_chunks").createIndex(
+    { orgId: 1, documentId: 1, chunkIndex: 1 },
+    { unique: true }
+  );
+  await mongoDb.collection("document_chunks").createIndex({ orgId: 1, employeeEmail: 1, createdAt: -1 });
+  await mongoDb.collection("document_chunks").createIndex({ orgId: 1, employeeId: 1, sourceSystem: 1 });
 
   return { mode: "mongo" };
 }
@@ -1466,12 +1473,14 @@ function sanitizeFilter(input = {}) {
     safe["analysis.retentionRisk.level"] = input.riskLevel.toLowerCase();
   }
 
-  if (typeof input.minHealthScore === "number") {
-    safe["analysis.health.score"] = { ...(safe["analysis.health.score"] || {}), $gte: input.minHealthScore };
+  const minScore = input.minEngagementScore ?? input.minHealthScore;
+  if (typeof minScore === "number") {
+    safe["analysis.engagementScore"] = { ...(safe["analysis.engagementScore"] || {}), $gte: minScore };
   }
 
-  if (typeof input.maxHealthScore === "number") {
-    safe["analysis.health.score"] = { ...(safe["analysis.health.score"] || {}), $lte: input.maxHealthScore };
+  const maxScore = input.maxEngagementScore ?? input.maxHealthScore;
+  if (typeof maxScore === "number") {
+    safe["analysis.engagementScore"] = { ...(safe["analysis.engagementScore"] || {}), $lte: maxScore };
   }
 
   if (typeof input.keyword === "string" && input.keyword.trim()) {
@@ -1526,12 +1535,18 @@ async function queryProfiles(rawFilter) {
       );
     }
 
-    const scoreFilter = safeFilter["analysis.health.score"];
+    const scoreFilter = safeFilter["analysis.engagementScore"] || safeFilter["analysis.health.score"];
     if (scoreFilter?.$gte !== undefined) {
-      rows = rows.filter((item) => Number(item?.analysis?.health?.score || 0) >= Number(scoreFilter.$gte));
+      rows = rows.filter((item) => {
+        const score = Number(item?.analysis?.engagementScore ?? item?.analysis?.sentiment?.score ?? item?.analysis?.health?.score ?? 0);
+        return score >= Number(scoreFilter.$gte);
+      });
     }
     if (scoreFilter?.$lte !== undefined) {
-      rows = rows.filter((item) => Number(item?.analysis?.health?.score || 0) <= Number(scoreFilter.$lte));
+      rows = rows.filter((item) => {
+        const score = Number(item?.analysis?.engagementScore ?? item?.analysis?.sentiment?.score ?? item?.analysis?.health?.score ?? 0);
+        return score <= Number(scoreFilter.$lte);
+      });
     }
 
     if (safeFilter["analysis.searchText"]?.$regex) {
@@ -1639,6 +1654,93 @@ async function getDashboardSummary() {
   };
 }
 
+async function upsertDocumentChunks(chunks = []) {
+  const valid = (Array.isArray(chunks) ? chunks : []).filter(
+    (c) => c && typeof c.text === "string" && c.text.trim() && Number.isFinite(Number(c.chunkIndex))
+  );
+  if (valid.length === 0) {
+    return { upserted: 0 };
+  }
+
+  const now = new Date().toISOString();
+  const normalized = valid.map((c) => ({
+    ...c,
+    orgId: String(c.orgId || "default"),
+    documentId: String(c.documentId || "unknown"),
+    employeeId: c.employeeId ? String(c.employeeId) : null,
+    employeeEmail: c.employeeEmail ? String(c.employeeEmail).toLowerCase() : null,
+    sourceSystem: c.sourceSystem ? String(c.sourceSystem).toLowerCase() : null,
+    documentType: c.documentType ? String(c.documentType).toLowerCase() : null,
+    sensitivity: c.sensitivity || "standard",
+    chunkIndex: Number(c.chunkIndex),
+    createdAt: c.createdAt || now,
+  }));
+
+  if (!isMongoReady()) {
+    for (const chunk of normalized) {
+      const idx = memory.documentChunks.findIndex(
+        (existing) =>
+          existing.orgId === chunk.orgId &&
+          existing.documentId === chunk.documentId &&
+          existing.chunkIndex === chunk.chunkIndex
+      );
+      if (idx >= 0) {
+        memory.documentChunks[idx] = { ...memory.documentChunks[idx], ...chunk };
+      } else {
+        memory.documentChunks.push(chunk);
+      }
+    }
+    return { upserted: normalized.length, mode: "memory" };
+  }
+
+  const ops = normalized.map((chunk) => ({
+    updateOne: {
+      filter: { orgId: chunk.orgId, documentId: chunk.documentId, chunkIndex: chunk.chunkIndex },
+      update: { $set: chunk },
+      upsert: true,
+    },
+  }));
+  await mongoDb.collection("document_chunks").bulkWrite(ops, { ordered: false });
+  return { upserted: normalized.length, mode: "mongo" };
+}
+
+async function queryDocumentChunks(matchFilter = {}) {
+  if (!isMongoReady()) {
+    return memory.documentChunks.filter((chunk) => {
+      if (!Array.isArray(chunk.embedding) || chunk.embedding.length === 0) return false;
+      for (const [key, expected] of Object.entries(matchFilter || {})) {
+        if (key === "embedding") continue;
+        const actual = chunk[key];
+        if (expected && typeof expected === "object" && !Array.isArray(expected)) {
+          if (Array.isArray(expected.$in) && !expected.$in.includes(actual)) return false;
+          if (expected.$ne !== undefined && actual === expected.$ne) return false;
+        } else if (actual !== expected) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }
+
+  return mongoDb.collection("document_chunks").find(matchFilter).toArray();
+}
+
+async function deleteDocumentChunks(filter = {}) {
+  if (!isMongoReady()) {
+    const before = memory.documentChunks.length;
+    memory.documentChunks = memory.documentChunks.filter((chunk) => {
+      for (const [key, expected] of Object.entries(filter || {})) {
+        if (chunk[key] !== expected) return true;
+      }
+      return false;
+    });
+    return { deleted: before - memory.documentChunks.length };
+  }
+
+  const res = await mongoDb.collection("document_chunks").deleteMany(filter);
+  return { deleted: res.deletedCount || 0 };
+}
+
 export {
   initMongo,
   upsertEmployeeIdentity,
@@ -1672,4 +1774,7 @@ export {
   queryProfiles,
   getDashboardSummary,
   sanitizeFilter,
+  upsertDocumentChunks,
+  queryDocumentChunks,
+  deleteDocumentChunks,
 };

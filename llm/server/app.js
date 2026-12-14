@@ -839,6 +839,7 @@ app.post("/chat/query", async (req, res) => {
     const response = await chatAssistantService({
       query: parsed.query,
       rows: uniqueRows,
+      filter: rawFilter,
       model: env.GROQ_MODEL,
     });
 

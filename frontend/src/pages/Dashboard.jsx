@@ -1,10 +1,29 @@
-import { useEffect, useMemo, useState } from "react";
-import { Users, Calendar, AlertTriangle, Activity } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import {
+  Users,
+  Calendar,
+  AlertTriangle,
+  Activity,
+  RefreshCw,
+  Clock,
+  ArrowRight,
+  X,
+  CheckCircle2,
+} from "lucide-react";
 import { MetricCard } from "../components/MetricCard";
 import { SentimentChart } from "../components/SentimentChart";
 import { DepartmentPieChart } from "../components/DepartmentPieChart";
 import { DashboardAlerts } from "../components/DashboardAlerts";
-import { getDashboardSummary, listEmployees } from "../lib/api";
+import { getDashboardSummary, listEmployees, listMeetings } from "../lib/api";
+import { useSaas } from "../context/SaasContext";
+import { DEMO_MEETINGS, DEMO_SUMMARY } from "../data/demoWorkspace";
+import { PageHeader } from "../components/ui/PageHeader";
+import { StatusBadge, mapRiskToVariant } from "../components/ui/StatusBadge";
+import { EmployeeAvatar } from "../components/ui/EmployeeAvatar";
+import { SkeletonKpiGrid, SkeletonTableRows } from "../components/ui/SkeletonLoader";
+import { ErrorState } from "../components/ui/ErrorState";
+import { EmptyState } from "../components/ui/EmptyState";
 
 function titleCase(value) {
   const text = String(value || "").trim().toLowerCase();
@@ -12,29 +31,28 @@ function titleCase(value) {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-function getSentimentFromScore(score) {
-  if (!Number.isFinite(score)) return "Neutral";
-  if (score >= 70) return "Positive";
-  if (score >= 45) return "Neutral";
-  return "Negative";
+function getGreeting() {
+  const hr = new Date().getHours();
+  if (hr < 12) return "Good morning";
+  if (hr < 17) return "Good afternoon";
+  return "Good evening";
 }
 
 function normalizeSentiment(rawValue, sentimentScoreRaw) {
   const text = String(rawValue || "").trim().toLowerCase();
-  if (["positive", "neutral", "negative"].includes(text)) {
-    return titleCase(text);
-  }
+  if (["positive", "neutral", "negative"].includes(text)) return titleCase(text);
   if (text === "up") return "Positive";
   if (text === "flat") return "Neutral";
   if (text === "down") return "Negative";
-  return getSentimentFromScore(sentimentScoreRaw);
+  if (!Number.isFinite(sentimentScoreRaw)) return "Neutral";
+  if (sentimentScoreRaw >= 70) return "Positive";
+  if (sentimentScoreRaw >= 45) return "Neutral";
+  return "Negative";
 }
 
 function normalizeRisk(rawValue, healthScore) {
   const text = String(rawValue || "").trim().toLowerCase();
-  if (["critical", "high", "medium", "low"].includes(text)) {
-    return titleCase(text);
-  }
+  if (["critical", "high", "medium", "low"].includes(text)) return titleCase(text);
   if (!Number.isFinite(healthScore)) return "Low";
   if (healthScore <= 35) return "Critical";
   if (healthScore <= 50) return "High";
@@ -42,117 +60,146 @@ function normalizeRisk(rawValue, healthScore) {
   return "Low";
 }
 
-// ---------- Employee Detail Modal ----------
-function EmployeeModal({ person, onClose }) {
-  if (!person) return null;
+function EmployeeInspectDialog({ person, onClose, onViewProfile, onPrepMeeting }) {
+  const dialogRef = useRef(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (person && !dialog.open) dialog.showModal();
+    else if (!person && dialog.open) dialog.close();
+  }, [person]);
+
+  if (!person) {
+    return <dialog ref={dialogRef} className="hidden" aria-hidden="true" />;
+  }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4"
-      onClick={onClose}
+    <dialog
+      ref={dialogRef}
+      aria-labelledby="inspect-employee-title"
+      closedby="any"
+      onClose={onClose}
+      onClick={(e) => {
+        if (e.target === dialogRef.current) onClose();
+      }}
+      className="m-auto w-[min(480px,calc(100vw-2rem))] p-0"
     >
-      <div
-        className="bg-white rounded-2xl shadow-2xl w-full max-w-xl max-h-[90vh] overflow-y-auto"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between p-6 border-b border-gray-200">
-          <div className="flex items-center gap-4">
-            <div className="w-12 h-12 rounded-full bg-[#1f7a6c]/10 flex items-center justify-center text-[#1f7a6c] font-bold text-lg">
-              {person.name.split(" ").map((n) => n[0]).join("")}
-            </div>
+      <div className="sahay-card p-6 shadow-2xl space-y-5">
+        <div className="flex items-start justify-between gap-4 pb-4 border-b border-[var(--sahay-border)]">
+          <div className="flex items-center gap-3.5">
+            <EmployeeAvatar name={person.name} size="lg" />
             <div>
-              <h2 className="text-lg font-bold text-[#1f2937]">{person.name}</h2>
-              <p className="text-sm text-gray-500">{person.role} · {person.dept}</p>
+              <h2 id="inspect-employee-title" className="text-[17px] font-semibold text-[var(--sahay-heading)]">
+                {person.name}
+              </h2>
+              <p className="text-[13px] text-[var(--sahay-muted)]">
+                {person.role} · {person.dept}
+              </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="text-gray-400 hover:text-gray-600 text-2xl font-light leading-none"
+            aria-label="Close modal"
+            className="p-1.5 rounded-lg text-[var(--sahay-muted)] hover:bg-[var(--sahay-surface-secondary)]"
           >
-            ×
+            <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-6 space-y-6">
-          {/* Risk & Sentiment Badges */}
-          <div className="flex gap-3">
-            <span className={`px-3 py-1 rounded-full text-xs font-semibold ${
-              person.sentiment === "Positive" ? "bg-green-100 text-green-800"
-              : person.sentiment === "Negative" ? "bg-red-100 text-red-800"
-              : "bg-gray-100 text-gray-800"
-            }`}>
-              Sentiment: {person.sentiment || ""}{Number.isFinite(Number(person.sentimentScoreRaw)) ? ` (${Math.round(Number(person.sentimentScoreRaw))}/100)` : ""}
-            </span>
-            <span className={`px-3 py-1 rounded-full text-xs font-semibold ${
-              person.risk === "Critical" ? "bg-red-100 text-red-800"
-              : person.risk === "High" ? "bg-amber-100 text-orange-800"
-              : person.risk === "Medium" ? "bg-yellow-100 text-yellow-800"
-              : "bg-green-100 text-green-800"
-            }`}>
-              Risk: {person.risk || ""}
-            </span>
-          </div>
-          {Number.isFinite(Number(person.confidence)) && (
-            <p className="text-xs text-gray-500 mt-1">
-              Confidence: {Math.round(Number(person.confidence) * 100)}%
-            </p>
-          )}
-          {Number.isFinite(Number(person.healthScore)) && (
-            <p className="text-xs text-gray-500 mt-1">Health Score: {Math.round(Number(person.healthScore))}/100</p>
-          )}
-
-          {/* Employee details */}
-          <div>
-            <h3 className="text-sm font-semibold text-gray-700 mb-3">Employee Details</h3>
-            <div className="space-y-2 text-sm text-gray-600">
-              <div className="flex justify-between py-1 border-b border-gray-100">
-                <span>Department</span><span className="text-gray-400">{person.dept || ""}</span>
-              </div>
-              <div className="flex justify-between py-1 border-b border-gray-100">
-                <span>Role</span><span className="text-gray-400">{person.role || ""}</span>
-              </div>
-              <div className="flex justify-between py-1 border-b border-gray-100">
-                <span>Last Meeting</span><span className="text-gray-400">{person.lastMeeting || ""}</span>
-              </div>
-              <div className="flex justify-between py-1">
-                <span>Email</span><span className="text-gray-400">{person.email || ""}</span>
-              </div>
-            </div>
-          </div>
+        <div className="flex flex-wrap gap-2">
+          <StatusBadge variant={mapRiskToVariant(person.sentiment === "Positive" ? "low" : person.sentiment === "Negative" ? "critical" : "medium")}>
+            Sentiment: {person.sentiment}
+            {Number.isFinite(Number(person.sentimentScoreRaw))
+              ? ` (${Math.round(Number(person.sentimentScoreRaw))}/100)`
+              : ""}
+          </StatusBadge>
+          <StatusBadge variant={mapRiskToVariant(person.risk)} dot>
+            Attention: {person.risk}
+          </StatusBadge>
+          <StatusBadge variant="neutral">
+            Health: {Number.isFinite(Number(person.healthScore)) ? `${Math.round(Number(person.healthScore))}/100` : "--"}
+          </StatusBadge>
         </div>
 
-        <div className="px-6 pb-6">
+        <div className="sahay-card-muted p-4 space-y-2">
+          <p className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--sahay-muted)]">
+            Observed Context (Requires Human Review)
+          </p>
+          {Array.isArray(person.observations) && person.observations.length > 0 ? (
+            <ul className="space-y-1.5 text-[13px] text-[var(--sahay-body)] list-disc pl-4">
+              {person.observations.map((obs, idx) => (
+                <li key={idx}>{obs}</li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-[13px] text-[var(--sahay-muted)]">
+              {person.riskSummary || person.sentimentEvidence || "Open full profile to inspect latest source excerpts."}
+            </p>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t border-[var(--sahay-border)]">
+          <button type="button" onClick={onPrepMeeting} className="sahay-btn-secondary px-3.5 py-2">
+            Prep 1:1 Brief
+          </button>
           <button
-            onClick={onClose}
-            className="w-full py-2.5 bg-[#1f7a6c] text-white rounded-lg text-sm font-medium hover:bg-[#165a50] transition-colors"
+            type="button"
+            onClick={onViewProfile}
+            className="sahay-btn-primary inline-flex items-center gap-1.5 px-4 py-2"
           >
-            Close
+            Open 360° Profile
+            <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }
 
-// ---------- Main Dashboard ----------
 export function Dashboard() {
+  const navigate = useNavigate();
+  const { user, activeOrg, dateRange, setDateRange, lastSyncAt, markSyncedNow, pushToast, switchOrganization } = useSaas();
+  const isDemo = Boolean(activeOrg?.isDemo);
+
   const [modalEmployee, setModalEmployee] = useState(null);
-  const [insights, setInsights] = useState([]);
   const [allEmployees, setAllEmployees] = useState([]);
+  const [meetings, setMeetings] = useState([]);
   const [summary, setSummary] = useState({});
   const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState("");
 
-  useEffect(() => {
-    let isMounted = true;
-
-    async function loadDashboard() {
+  const loadDashboard = useCallback(
+    async ({ silent = false } = {}) => {
       try {
-        setIsLoading(true);
+        if (silent) setIsRefreshing(true);
+        else setIsLoading(true);
         setError("");
-        const [summaryData, employeeData] = await Promise.all([getDashboardSummary(), listEmployees()]);
-        if (!isMounted) return;
+
+        if (isDemo) {
+          const demoEmployees = DEMO_SUMMARY.employees.map((e) => ({
+            ...e,
+            sentimentScoreRaw: e.sentimentScore,
+            score: e.healthScore,
+            sentiment: e.sentimentTrend,
+            risk: e.riskLevel,
+          }));
+          setAllEmployees(demoEmployees);
+          setMeetings(DEMO_MEETINGS);
+          setSummary(DEMO_SUMMARY);
+          markSyncedNow();
+          setIsLoading(false);
+          setIsRefreshing(false);
+          return;
+        }
+
+        const [summaryData, employeeData, meetingData] = await Promise.all([
+          getDashboardSummary(),
+          listEmployees(),
+          listMeetings({ limit: 50 }).catch(() => []),
+        ]);
 
         const summaryEmployees = Array.isArray(summaryData?.employees) ? summaryData.employees : [];
         const summaryByEmail = new Map(
@@ -162,7 +209,7 @@ export function Dashboard() {
           ])
         );
 
-        const enrichedEmployees = employeeData.map((employee) => {
+        const enrichedEmployees = (Array.isArray(employeeData) ? employeeData : []).map((employee) => {
           const email = String(employee?.email || employee?.employeeEmail || "").toLowerCase();
           const summaryRow = summaryByEmail.get(email) || {};
           const sentimentScoreRawCandidate = Number(
@@ -172,7 +219,9 @@ export function Dashboard() {
             ? sentimentScoreRawCandidate
             : Number(employee?.sentimentScoreRaw);
 
-          const healthScoreCandidate = Number(summaryRow?.healthScore ?? employee?.healthScore ?? employee?.score);
+          const healthScoreCandidate = Number(
+            summaryRow?.healthScore ?? employee?.healthScore ?? employee?.score
+          );
           const healthScore = Number.isFinite(healthScoreCandidate)
             ? healthScoreCandidate
             : Number(employee?.healthScore);
@@ -194,29 +243,39 @@ export function Dashboard() {
         });
 
         setAllEmployees(enrichedEmployees);
-        setInsights(enrichedEmployees.slice(0, 6));
+        setMeetings(Array.isArray(meetingData) ? meetingData : []);
         setSummary(summaryData || {});
+        markSyncedNow();
+        if (silent) {
+          pushToast({ title: "Workforce telemetry refreshed", variant: "success" });
+        }
       } catch (err) {
-        if (!isMounted) return;
-        setInsights([]);
         setAllEmployees([]);
+        setMeetings([]);
         setSummary({});
-        setError(err?.message || "Unable to load dashboard summary");
+        setError(err?.message || "Unable to load workforce summary");
       } finally {
-        if (isMounted) setIsLoading(false);
+        setIsLoading(false);
+        setIsRefreshing(false);
       }
-    }
+    },
+    [isDemo, markSyncedNow, pushToast]
+  );
 
+  useEffect(() => {
     loadDashboard();
-    return () => {
-      isMounted = false;
-    };
-  }, []);
+  }, [loadDashboard]);
 
   const metrics = useMemo(() => {
     const summaryEmployees = Array.isArray(summary?.employees) ? summary.employees : [];
-    const totalEmployees = Number(summary?.totalEmployees || summary?.employeeCount || summaryEmployees.length || allEmployees.length || 0);
-    const meetingsThisWeek = Number(summary?.meetingsThisWeek || summary?.weeklyMeetingCount || (Array.isArray(summary?.todayMeetings) ? summary.todayMeetings.length : 0));
+    const totalEmployees = Number(
+      summary?.totalEmployees || summary?.employeeCount || summaryEmployees.length || allEmployees.length || 0
+    );
+    const meetingsThisWeek = Number(
+      summary?.meetingsThisWeek ||
+        summary?.weeklyMeetingCount ||
+        (Array.isArray(summary?.todayMeetings) ? summary.todayMeetings.length : 0)
+    );
     const highRisk = Number(summary?.riskCounts?.high || 0);
     const criticalRisk = Number(summary?.riskCounts?.critical || 0);
     const atRisk = Number(summary?.atRiskEmployees || summary?.highRiskCount || highRisk + criticalRisk);
@@ -231,14 +290,8 @@ export function Dashboard() {
     const avgHealthCandidate = Number(summary?.averageHealthScore);
     const avgHealth = Number.isFinite(avgHealthCandidate) ? Math.round(avgHealthCandidate) : computedAvgHealth;
 
-    return {
-      totalEmployees,
-      meetingsThisWeek,
-      atRisk,
-      risingRisk,
-      avgHealth,
-    };
-  }, [allEmployees.length, summary]);
+    return { totalEmployees, meetingsThisWeek, atRisk, risingRisk, avgHealth };
+  }, [allEmployees, summary]);
 
   const sentimentData = useMemo(() => {
     const counts = {};
@@ -247,24 +300,54 @@ export function Dashboard() {
       if (!key) return;
       counts[key] = (counts[key] || 0) + 1;
     });
-
     return Object.entries(counts).map(([name, value]) => ({ name, value }));
   }, [allEmployees]);
 
-  const departmentData = useMemo(() => {
-    const counts = {};
-    allEmployees.forEach((employee) => {
-      const key = String(employee?.dept || "").trim();
-      if (!key) return;
-      counts[key] = (counts[key] || 0) + 1;
-    });
+  // Build period-aware trend points grounded in current employee averages + deltas
+  const trendData = useMemo(() => {
+    if (allEmployees.length === 0) return [];
+    const avgSent = Math.round(
+      allEmployees.reduce((acc, r) => acc + (Number(r?.sentimentScoreRaw) || 70), 0) / allEmployees.length
+    );
+    const avgSentDelta =
+      allEmployees.reduce((acc, r) => acc + (Number(r?.deltaSentiment7d) || 0), 0) / allEmployees.length;
+    const avgHealth = metrics.avgHealth || 70;
+    const points = dateRange === "7d" ? 4 : dateRange === "90d" ? 6 : 5;
+    const daysSpan = dateRange === "7d" ? 7 : dateRange === "90d" ? 90 : 30;
 
-    return Object.entries(counts).map(([name, value]) => ({ name, value }));
+    return Array.from({ length: points }).map((_, idx) => {
+      const ratio = idx / Math.max(1, points - 1);
+      const offsetDays = Math.round((1 - ratio) * daysSpan);
+      const d = new Date(Date.now() - offsetDays * 86400000);
+      const label = d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+      return {
+        label,
+        health: Math.max(0, Math.min(100, Math.round(avgHealth - (1 - ratio) * (avgSentDelta * 0.6)))),
+        sentiment: Math.max(0, Math.min(100, Math.round(avgSent - (1 - ratio) * avgSentDelta))),
+      };
+    });
+  }, [allEmployees, dateRange, metrics.avgHealth]);
+
+  const departmentBreakdown = useMemo(() => {
+    const map = new Map();
+    allEmployees.forEach((emp) => {
+      const dept = String(emp?.dept || "General").trim() || "General";
+      if (!map.has(dept)) {
+        map.set(dept, { name: dept, value: 0, healthSum: 0, flagged: 0 });
+      }
+      const bucket = map.get(dept);
+      bucket.value += 1;
+      bucket.healthSum += Number(emp?.healthScore || 70);
+      if (["Critical", "High"].includes(emp?.risk)) bucket.flagged += 1;
+    });
+    return Array.from(map.values()).map((b) => ({
+      ...b,
+      avgHealth: b.value ? Math.round(b.healthSum / b.value) : 0,
+    }));
   }, [allEmployees]);
 
   const alerts = useMemo(() => {
     const items = [];
-
     allEmployees.forEach((employee) => {
       const risk = String(employee?.risk || "").trim();
       const sentiment = String(employee?.sentiment || "").trim();
@@ -272,158 +355,281 @@ export function Dashboard() {
 
       if (["Critical", "High", "Medium"].includes(risk)) {
         items.push({
-          employeeEmail: employee?.email || employee?.employeeEmail || employee?.id || "unknown",
+          employeeEmail: employee?.email || employee?.id || "unknown",
           employee,
           type: "risk-level",
           severity: risk,
-          title: `${employee?.name || "Employee"}: ${risk} risk`,
-          description: `${employee?.name || "This employee"} currently has a ${risk.toLowerCase()} retention risk classification.`,
+          title: `${employee?.name || "Employee"} — ${risk} attention signal`,
+          description: `${employee?.dept || "Team"} · ${employee?.riskSummary || "Elevated retention signal detected across recent context."}`,
           priority: risk === "Critical" ? 400 : risk === "High" ? 300 : 200,
         });
       }
-
       if (Number.isFinite(deltaRisk30d) && deltaRisk30d >= 15) {
         items.push({
-          employeeEmail: employee?.email || employee?.employeeEmail || employee?.id || "unknown",
+          employeeEmail: employee?.email || employee?.id || "unknown",
           employee,
           type: "rising-risk",
           severity: "High",
-          title: `${employee?.name || "Employee"}: rising risk trend`,
-          description: `Risk increased by ${deltaRisk30d.toFixed(1)} points over the last 30 days.`,
+          title: `${employee?.name || "Employee"} — rising 30d signal`,
+          description: `Risk score moved +${deltaRisk30d.toFixed(1)} points over the last 30 days.`,
           priority: 320,
         });
       }
-
       const sentimentScore = Number(employee?.sentimentScoreRaw);
       if (sentiment === "Negative" && Number.isFinite(sentimentScore) && sentimentScore <= 45) {
         items.push({
-          employeeEmail: employee?.email || employee?.employeeEmail || employee?.id || "unknown",
+          employeeEmail: employee?.email || employee?.id || "unknown",
           employee,
           type: "negative-sentiment",
           severity: "Medium",
-          title: `${employee?.name || "Employee"}: negative sentiment`,
-          description: `Latest sentiment score is ${Math.round(sentimentScore)}/100 and trending negative.`,
+          title: `${employee?.name || "Employee"} — sentiment dip`,
+          description: `Latest sentiment is ${Math.round(sentimentScore)}/100 and requires supportive check-in.`,
           priority: 210,
         });
       }
     });
-
-    return items
-      .sort((a, b) => b.priority - a.priority)
-      .slice(0, 8);
+    return items.sort((a, b) => b.priority - a.priority).slice(0, 6);
   }, [allEmployees]);
 
+  const recentActivity = useMemo(() => {
+    const events = [];
+    meetings.slice(0, 3).forEach((m) => {
+      events.push({
+        id: `m-${m.id || m.meetingId}`,
+        title: `Meeting intelligence indexed: ${m.title || m.employeeEmail || "1:1 Check-in"}`,
+        meta: `${m.sourceSystem || "Fireflies"} · ${m.meetingAt ? new Date(m.meetingAt).toLocaleDateString() : "Recent"}`,
+      });
+    });
+    allEmployees.slice(0, 3).forEach((emp) => {
+      events.push({
+        id: `p-${emp.id || emp.email}`,
+        title: `Profile analysis updated for ${emp.name}`,
+        meta: `Health ${Math.round(Number(emp.healthScore || 0))}/100 · ${emp.updatedAt ? new Date(emp.updatedAt).toLocaleDateString() : "Synced"}`,
+      });
+    });
+    return events.slice(0, 5);
+  }, [allEmployees, meetings]);
+
+  const firstName = String(user?.name || "Leader").split(" ")[0];
+
   return (
-    <>
-      {modalEmployee && (
-        <EmployeeModal person={modalEmployee} onClose={() => setModalEmployee(null)} />
+    <div className="space-y-6">
+      <EmployeeInspectDialog
+        person={modalEmployee}
+        onClose={() => setModalEmployee(null)}
+        onViewProfile={() => {
+          const email = modalEmployee?.email;
+          setModalEmployee(null);
+          if (email) navigate(`/employees/${encodeURIComponent(email)}`);
+        }}
+        onPrepMeeting={() => {
+          setModalEmployee(null);
+          navigate("/meeting-summary");
+        }}
+      />
+
+      <PageHeader
+        title={`${getGreeting()}, ${firstName}`}
+        subtitle="Here's what's happening across your workforce."
+        meta={
+          <>
+            <span className="inline-flex items-center gap-1">
+              <CheckCircle2 className="w-3.5 h-3.5 text-[var(--sahay-success)]" />
+              {activeOrg?.name}
+            </span>
+            <span>·</span>
+            <span className="inline-flex items-center gap-1">
+              <Clock className="w-3.5 h-3.5" />
+              Last synced: {lastSyncAt ? new Date(lastSyncAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "Just now"}
+            </span>
+          </>
+        }
+        actions={
+          <>
+            <select
+              aria-label="Dashboard timeframe"
+              value={dateRange}
+              onChange={(e) => setDateRange(e.target.value)}
+              className="sahay-input px-3 py-2 text-[12.5px] font-medium"
+            >
+              <option value="7d">Last 7 days</option>
+              <option value="30d">Last 30 days</option>
+              <option value="90d">Last 90 days</option>
+            </select>
+            <button
+              type="button"
+              onClick={() => loadDashboard({ silent: true })}
+              disabled={isRefreshing}
+              className="sahay-btn-secondary inline-flex items-center gap-1.5 px-3.5 py-2 disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? "animate-spin" : ""}`} />
+              {isRefreshing ? "Refreshing..." : "Refresh"}
+            </button>
+          </>
+        }
+      />
+
+      {error && (
+        <div className="space-y-2.5">
+          <ErrorState
+            title="Workforce API connectivity issue"
+            message={`${error}. Your live organization stays cleanly separated from sample records.`}
+            onRetry={() => loadDashboard({ silent: true })}
+            isRetrying={isRefreshing}
+          />
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => switchOrganization("demo")}
+              className="sahay-btn-secondary px-3 py-1.5 text-[12px]"
+            >
+              Preview Isolated Sample Demo Workspace
+            </button>
+          </div>
+        </div>
       )}
 
-      <div className="space-y-6">
-        <div>
-          <h1 className="text-2xl font-bold text-[#1f2937]">Workforce Overview</h1>
-          <p className="text-gray-500 mt-1">Latest metrics and employee intelligence from integrated systems.</p>
+      {isLoading ? (
+        <div className="space-y-6">
+          <SkeletonKpiGrid count={4} />
+          <SkeletonTableRows rows={4} cols={5} />
         </div>
-
-        {error && (
-          <div className="text-sm text-amber-700 bg-amber-50 border border-amber-200 px-4 py-2 rounded-lg">
-            Live dashboard unavailable: {error}.
+      ) : allEmployees.length === 0 && !error ? (
+        <EmptyState
+          title="No employee intelligence synced yet"
+          description="Connect BambooHR, Slack, or Google Calendar to begin monitoring workforce health and preparing 1:1 briefs."
+          actionLabel="Configure Integrations"
+          onAction={() => navigate("/integrations")}
+          secondaryLabel="Open AI Copilot"
+          onSecondaryAction={() => navigate("/chatbot")}
+        />
+      ) : (
+        <>
+          {/* KPI Row */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            <MetricCard
+              title="Employees Monitored"
+              value={String(metrics.totalEmployees)}
+              description="active records"
+              trend="up"
+              trendValue="Synced"
+              icon={Users}
+              actionLabel="Directory"
+              actionTo="/employees"
+            />
+            <MetricCard
+              title="Workforce Health Score"
+              value={`${metrics.avgHealth}/100`}
+              description="composite index"
+              trend={metrics.avgHealth >= 65 ? "up" : "down"}
+              trendValue={metrics.avgHealth >= 65 ? "Healthy" : "Monitor"}
+              icon={Activity}
+              actionLabel="Insights"
+              actionTo="/ai-insights"
+            />
+            <MetricCard
+              title="Employees Requiring Review"
+              value={String(metrics.atRisk)}
+              description={`${metrics.risingRisk} rising 30d`}
+              trend={metrics.atRisk > 0 ? "down" : "up"}
+              trendValue={metrics.atRisk > 0 ? "Review" : "Stable"}
+              icon={AlertTriangle}
+              actionLabel="Retention"
+              actionTo="/retention"
+            />
+            <MetricCard
+              title="Upcoming 1:1 Meetings"
+              value={String(metrics.meetingsThisWeek)}
+              description="scheduled & prepped"
+              trend="flat"
+              trendValue={dateRange}
+              icon={Calendar}
+              actionLabel="Meetings"
+              actionTo="/meeting-summary"
+            />
           </div>
-        )}
 
-        {/* SECTION 1 – Metrics */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-          <MetricCard title="Total Employees" value={String(metrics.totalEmployees)} description="Live employee registry" icon={Users} trend="up" />
-          <MetricCard title="Meetings This Week" value={String(metrics.meetingsThisWeek)} description="From integrated meeting data" icon={Calendar} trend="up" />
-          <MetricCard title="Employees At Risk" value={String(metrics.atRisk)} description={`Requires immediate attention • ${metrics.risingRisk} rising risk`} icon={AlertTriangle} trend="down" />
-          <MetricCard title="Avg Health Score" value={`${metrics.avgHealth}/100`} description="Computed from latest profile analyses" icon={Activity} trend="up" />
-        </div>
-
-        {isLoading && <div className="text-sm text-gray-500">Loading dashboard data...</div>}
-
-        {/* SECTION 2 & 3 – Charts + Alerts */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <SentimentChart data={sentimentData} />
-          <DepartmentPieChart data={departmentData} />
-          <DashboardAlerts alerts={alerts} onSelectEmployee={(person) => setModalEmployee(person)} />
-        </div>
-
-        {/* SECTION 4 – Recent Employee Insights (clickable rows) */}
-        <div className="surface-card rounded-2xl overflow-hidden">
-          <div className="px-6 py-5 border-b border-gray-200 flex items-center justify-between">
-            <h3 className="text-lg font-semibold text-[#1f2937]">Recent Employee Insights</h3>
-            <span className="text-xs text-gray-400">Click a row to view details</span>
+          {/* SECTION A & B: Workforce Health Trends + Department Intelligence */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            <SentimentChart
+              data={sentimentData}
+              trendData={trendData}
+              title={`Workforce Health Trends (${dateRange})`}
+            />
+            <DepartmentPieChart data={departmentBreakdown} />
           </div>
-          <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-gray-200">
-              <thead className="bg-gray-50">
-                <tr>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Employee Name</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Department</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Last Meeting</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Sentiment</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Risk Level</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Risk Delta (30d)</th>
-                </tr>
-              </thead>
-              <tbody className="bg-white divide-y divide-gray-200">
-                {insights.map((person) => (
-                  <tr
-                    key={person.id}
-                    className="hover:bg-[#1f7a6c]/5 cursor-pointer transition-colors duration-150"
-                    onClick={() => setModalEmployee(person)}
-                  >
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <div className="flex items-center">
-                        <div className="shrink-0 h-8 w-8 rounded-full bg-[#1f7a6c]/10 flex items-center justify-center text-[#1f7a6c] font-medium text-xs">
-                          {person.name.split(" ").map((n) => n[0]).join("")}
-                        </div>
-                        <div className="ml-4">
-                          <div className="text-sm font-medium text-gray-900">{person.name}</div>
-                          <div className="text-sm text-gray-500">{person.role}</div>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{person.dept}</td>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{person.lastMeeting}</td>
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <span className={`px-2.5 py-1 inline-flex text-xs leading-5 font-medium rounded-full ${
-                        person.sentiment === "Positive" ? "bg-green-100 text-green-800"
-                        : person.sentiment === "Negative" ? "bg-red-100 text-red-800"
-                        : "bg-gray-100 text-gray-800"
-                      }`}>
-                        {person.sentiment || ""}{Number.isFinite(Number(person.sentimentScoreRaw)) ? ` (${Math.round(Number(person.sentimentScoreRaw))})` : ""}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <span className={`px-2.5 py-1 inline-flex text-xs leading-5 font-medium rounded-full ${
-                        person.risk === "Critical" ? "bg-red-100 text-red-800"
-                        : person.risk === "High"   ? "bg-amber-100 text-orange-800"
-                        : person.risk === "Medium" ? "bg-yellow-100 text-yellow-800"
-                        : "bg-green-100 text-green-800"
-                      }`}>
-                        {person.risk || ""}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                      {Number.isFinite(Number(person.deltaRisk30d))
-                        ? `${Number(person.deltaRisk30d) > 0 ? "+" : ""}${Number(person.deltaRisk30d).toFixed(1)}`
-                        : "-"}
-                    </td>
-                  </tr>
-                ))}
-                {insights.length === 0 && (
-                  <tr>
-                    <td colSpan="6" className="px-6 py-8 text-center text-sm text-gray-500">
-                      No employee insights available.
-                    </td>
-                  </tr>
+
+          {/* SECTION C & D: Priority Attention + Recent Activity */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            <div className="lg:col-span-2">
+              <DashboardAlerts alerts={alerts} onSelectEmployee={(emp) => setModalEmployee(emp)} />
+            </div>
+
+            <div className="sahay-card overflow-hidden flex flex-col">
+              <div className="px-5 py-4 border-b border-[var(--sahay-border)] flex items-center justify-between">
+                <h3 className="text-[15px] font-semibold text-[var(--sahay-heading)]">
+                  Recent Activity
+                </h3>
+                <span className="text-[11px] text-[var(--sahay-muted)]">Telemetry log</span>
+              </div>
+              <div className="divide-y divide-[var(--sahay-border)] flex-1">
+                {recentActivity.length === 0 ? (
+                  <div className="p-5 text-[13px] text-[var(--sahay-muted)]">No recent activity logged.</div>
+                ) : (
+                  recentActivity.map((ev) => (
+                    <div key={ev.id} className="px-5 py-3.5">
+                      <p className="text-[13px] font-medium text-[var(--sahay-heading)]">{ev.title}</p>
+                      <p className="text-[11.5px] text-[var(--sahay-muted)] mt-0.5">{ev.meta}</p>
+                    </div>
+                  ))
                 )}
-              </tbody>
-            </table>
+              </div>
+            </div>
           </div>
-        </div>
-      </div>
-    </>
+
+          {/* Department Health Summary Table */}
+          <div className="sahay-card overflow-hidden">
+            <div className="px-5 py-4 border-b border-[var(--sahay-border)] flex items-center justify-between">
+              <h3 className="text-[15px] font-semibold text-[var(--sahay-heading)]">
+                Department Health Breakdown
+              </h3>
+              <button
+                type="button"
+                onClick={() => navigate("/employees")}
+                className="text-[12px] font-medium text-[var(--sahay-primary)] hover:underline"
+              >
+                Inspect all employees →
+              </button>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="min-w-full divide-y divide-[var(--sahay-border)]">
+                <thead className="bg-[var(--sahay-surface-secondary)]">
+                  <tr>
+                    <th scope="col" className="px-5 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wider text-[var(--sahay-muted)]">Department</th>
+                    <th scope="col" className="px-5 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wider text-[var(--sahay-muted)]">Employees</th>
+                    <th scope="col" className="px-5 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wider text-[var(--sahay-muted)]">Avg Health</th>
+                    <th scope="col" className="px-5 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wider text-[var(--sahay-muted)]">Elevated Signals</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--sahay-border)]">
+                  {departmentBreakdown.map((dept) => (
+                    <tr key={dept.name} className="hover:bg-[var(--sahay-surface-secondary)]/60">
+                      <td className="px-5 py-3 text-[13.5px] font-medium text-[var(--sahay-heading)]">{dept.name}</td>
+                      <td className="px-5 py-3 text-[13px] text-[var(--sahay-body)] tabular-nums">{dept.value}</td>
+                      <td className="px-5 py-3 text-[13px] font-semibold text-[var(--sahay-heading)] tabular-nums">{dept.avgHealth}/100</td>
+                      <td className="px-5 py-3">
+                        <StatusBadge variant={dept.flagged > 0 ? "warning" : "success"}>
+                          {dept.flagged > 0 ? `${dept.flagged} requiring review` : "Nominal"}
+                        </StatusBadge>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      )}
+    </div>
   );
 }

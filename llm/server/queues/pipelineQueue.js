@@ -27,6 +27,7 @@ import {
   markColdBootCompleted,
 } from "../services/storage/stores.js";
 import { warmProfileCache, warmDashboardCache } from "../services/cache/cacheService.js";
+import { indexUnifiedContextToRag } from "../services/rag/ragIngestionService.js";
 
 const QUEUE_INGESTION = "pipeline-ingestion";
 const QUEUE_ANALYSIS = "pipeline-analysis";
@@ -548,6 +549,11 @@ async function runInlinePipeline({ dataRoot, employeeEmail, reason, model, meeti
     cursors: rawSources.cursors || {},
     payload: rawSources,
   });
+  try {
+    await indexUnifiedContextToRag({ unified, rawSources, employeeEmail });
+  } catch (ragErr) {
+    console.warn("[pipeline] inline RAG indexing skipped:", ragErr?.message);
+  }
   return runAnalysisPipeline({ unified, rawSources, employeeEmail, reason, model, meetingAt });
 }
 
@@ -583,6 +589,11 @@ export async function handleIngestionJob(jobData, { dataRoot, model }) {
     employeeEmail, reason, fetchedAt: rawSources.fetchedAt,
     cursors: rawSources.cursors || {}, payload: rawSources,
   });
+  try {
+    await indexUnifiedContextToRag({ unified, rawSources, employeeEmail });
+  } catch (ragErr) {
+    console.warn("[sqs] RAG indexing skipped:", ragErr?.message);
+  }
 
   if (queueMode === "sqs" && ANALYSIS_QUEUE_URL) {
     await sqsClient.send(new SendMessageCommand({
@@ -661,71 +672,6 @@ async function enqueueDebouncedSlackReanalysis({ employeeEmail, message, debounc
 
   debounceTimers.set(key, timeout);
   return { id: `inline-debounce-${key}`, mode: "inline" };
-}
-
-async function enqueueDebouncedSlackReanalysis({ employeeEmail, message, debounceMs, dataRoot, model }) {
-  if (queueMode === "inline") {
-    const key = String(employeeEmail || "").toLowerCase();
-    const existing = debounceTimers.get(key);
-    if (existing) {
-      clearTimeout(existing);
-    }
-
-    const timeout = setTimeout(async () => {
-      try {
-        await runInlinePipeline({
-          dataRoot,
-          employeeEmail,
-          reason: "slack-webhook",
-          model,
-          injectedSlackEvent: message
-            ? {
-                text: message,
-                timestamp: Math.floor(Date.now() / 1000),
-                realName: "Webhook User",
-              }
-            : null,
-        });
-      } catch (error) {
-        console.error("[queue] inline debounced run failed", error.message);
-      }
-    }, debounceMs);
-
-    debounceTimers.set(key, timeout);
-
-    return {
-      id: `inline-debounce-${key}`,
-      mode: "inline",
-    };
-  }
-
-  const jobId = `slack-reanalysis:${String(employeeEmail || "").toLowerCase()}`;
-  const existing = await ingestionQueue.getJob(jobId);
-  if (existing) {
-    await existing.remove();
-  }
-
-  return ingestionQueue.add(
-    "fetch-normalize",
-    {
-      employeeEmail,
-      reason: "slack-webhook",
-      webhookMessage: message || "",
-      injectedSlackEvent: message
-        ? {
-            text: message,
-            timestamp: Math.floor(Date.now() / 1000),
-            realName: "Webhook User",
-          }
-        : null,
-    },
-    {
-      delay: debounceMs,
-      jobId,
-      removeOnComplete: true,
-      removeOnFail: 100,
-    }
-  );
 }
 
 async function runColdStartBootstrap({ dataRoot, model }) {

@@ -1,53 +1,69 @@
 export function chunkText(text, options = {}) {
-  const chunkSize = Number.parseInt(String(options.chunkSize || process.env.CHUNK_SIZE || 1000), 10);
-  const sentenceOverlap = Number.parseInt(String(options.sentenceOverlap || 1), 10); // default to 1 sentence overlap
-  
+  // Use 500 words as the default, with a 10% overlap (50 words)
+  const fallbackWords = options.chunkSize ? Math.max(20, Math.round(Number(options.chunkSize) / 5)) : 500;
+  const maxWords = Number.parseInt(String(options.maxWords || fallbackWords), 10);
+  const overlapPercent = Number.parseFloat(String(options.overlapPercent || 0.10));
+  const overlapWords = Math.max(
+    options.sentenceOverlap ? Number(options.sentenceOverlap) * 12 : 0,
+    Math.floor(maxWords * overlapPercent)
+  );
+
   if (!text || typeof text !== "string") {
     return [];
   }
   
-  // 1. Split into sentences.
-  // Match sequences of non-punctuation chars followed by punctuation/newline, OR end of string.
+  // 1. Split into sentences (preserves grammar and context boundaries).
   const rawSentences = text.match(/[^.!?\n]+[.!?\n]+(?:\s|$)|[^.!?\n]+$/g) || [text];
   const sentences = rawSentences.map(s => s.trim()).filter(s => s.length > 0);
 
   const chunks = [];
   let currentChunkSentences = [];
-  let currentChunkLength = 0;
+  let currentWordCount = 0;
 
   for (let i = 0; i < sentences.length; i++) {
     const sentence = sentences[i];
-    const sentenceLen = sentence.length;
+    const sentenceWords = sentence.split(/\s+/).length;
 
-    // Never cut a sentence in the middle unless it exceeds the max size alone
-    if (sentenceLen > chunkSize) {
+    // Edge case: A single sentence is longer than 500 words (very rare)
+    if (sentenceWords > maxWords) {
       if (currentChunkSentences.length > 0) {
         chunks.push(currentChunkSentences.join(" "));
         currentChunkSentences = [];
-        currentChunkLength = 0;
+        currentWordCount = 0;
       }
       
-      // Hard split the oversized sentence
+      // Fallback: Hard-split the giant sentence by words, respecting the overlap
+      const words = sentence.split(/\s+/);
       let start = 0;
-      while (start < sentenceLen) {
-        chunks.push(sentence.slice(start, start + chunkSize));
-        start += chunkSize;
+      while (start < words.length) {
+        chunks.push(words.slice(start, start + maxWords).join(" "));
+        start += (maxWords - overlapWords); 
       }
       continue;
     }
 
-    if (currentChunkLength + sentenceLen + (currentChunkSentences.length > 0 ? 1 : 0) > chunkSize) {
-      // Pushing this sentence exceeds the chunk size. Save the current chunk.
+    if (currentWordCount + sentenceWords > maxWords && currentChunkSentences.length > 0) {
+      // Exceeds 500 words. Save the current chunk.
       chunks.push(currentChunkSentences.join(" "));
       
-      // Start a new chunk, carrying over the configured number of overlap sentences
-      const overlap = currentChunkSentences.slice(-Math.max(1, sentenceOverlap));
-      currentChunkSentences = [...overlap, sentence];
-      currentChunkLength = currentChunkSentences.reduce((acc, s) => acc + s.length, 0) + (currentChunkSentences.length > 1 ? currentChunkSentences.length - 1 : 0);
+      // Calculate overlap: Pull sentences from the end of the current chunk until we hit ~50 words
+      let overlapSentences = [];
+      let overlapCount = 0;
+      for (let j = currentChunkSentences.length - 1; j >= 0; j--) {
+        const s = currentChunkSentences[j];
+        const wCount = s.split(/\s+/).length;
+        overlapSentences.unshift(s);
+        overlapCount += wCount;
+        if (overlapCount >= overlapWords) break;
+      }
+
+      // Start the new chunk with the overlap sentences + the new sentence
+      currentChunkSentences = [...overlapSentences, sentence];
+      currentWordCount = overlapCount + sentenceWords;
     } else {
       // Add sentence to current chunk
       currentChunkSentences.push(sentence);
-      currentChunkLength += sentenceLen + (currentChunkSentences.length > 1 ? 1 : 0);
+      currentWordCount += sentenceWords;
     }
   }
 
@@ -63,11 +79,16 @@ export function chunkDocument(document, options = {}) {
   
   return textChunks.map((text, index) => ({
     chunkIndex: index,
-    text: text,
-    orgId: document.orgId,
+    text,
+    orgId: document.orgId || "default",
     documentId: document.documentId,
-    employeeId: document.employeeId,
+    employeeId: document.employeeId || null,
+    employeeEmail: document.employeeEmail ? String(document.employeeEmail).toLowerCase() : null,
+    sourceSystem: document.sourceSystem || null,
+    documentType: document.documentType || null,
+    piiRedacted: Boolean(document.piiRedacted),
+    redactedCount: Number(document.redactedCount || 0),
     tokenCount: Math.ceil(text.length / 4), // rough approximation
-    sensitivity: document.sensitivity || 'standard'
+    sensitivity: document.sensitivity || "standard",
   }));
 }

@@ -8,8 +8,8 @@ plugins:
 provider:
   name: aws
   runtime: nodejs20.x
-  region: us-east-1
-  memorySize: 512
+  region: ap-south-1
+  memorySize: 1024
   timeout: 29
   environment:
     NODE_ENV: production
@@ -34,19 +34,41 @@ provider:
             - Fn::GetAtt: [ AnalysisQueue, Arn ]
 
 package:
+  individually: true
   patterns:
+    - '!node_modules/**'
     - '!.git/**'
+    - '!.serverless/**'
+    - '!.agents/**'
     - '!frontend/**'
     - '!docs/**'
     - '!integrations/**'
     - '!scripts/**'
-    - '!.agents/**'
     - '!Sahay_API.postman_collection.json'
     - '!public-openapi.yaml'
+    - '!implementation.md'
+    - '!README.md'
+    - '!POSTMAN_ENDPOINTS.md'
+    - '!SystemDesign.png'
+    - '!docker-compose.yml'
+    - '!package-lock.json'
+    - '!**/package-lock.json'
+    - '!**/.DS_Store'
+    - '!**/*.map'
+    - '!**/node_modules/@types/**'
+    - '!**/node_modules/nodemon/**'
+    - '!**/node_modules/onnxruntime-node/bin/napi-v3/darwin/**'
+    - '!**/node_modules/onnxruntime-node/bin/napi-v3/win32/**'
+    - '!**/node_modules/onnxruntime-node/bin/napi-v3/linux/arm64/**'
+    - '!**/node_modules/onnxruntime-web/**'
 
 functions:
   backendApi:
     handler: backend/src/lambda.handler
+    package:
+      patterns:
+        - '!llm/**'
+        - 'llm/mock_data/**'
     events:
       - httpApi:
           path: /{proxy+}
@@ -55,6 +77,9 @@ functions:
   llmApi:
     handler: llm/server/lambda.handler
     timeout: 30
+    package:
+      patterns:
+        - '!backend/**'
     events:
       - httpApi:
           path: /llm/{proxy+}
@@ -63,6 +88,9 @@ functions:
   ingestionWorker:
     handler: llm/server/queues/sqsHandlers.ingestionWorkerHandler
     timeout: 60
+    package:
+      patterns:
+        - '!backend/**'
     events:
       - sqs:
           arn:
@@ -71,10 +99,15 @@ functions:
   analysisWorker:
     handler: llm/server/queues/sqsHandlers.analysisWorkerHandler
     timeout: 300
+    package:
+      patterns:
+        - '!backend/**'
     events:
       - sqs:
           arn:
             Fn::GetAtt: [ AnalysisQueue, Arn ]
+          batchSize: 1
+          maximumConcurrency: 5
 
 resources:
   Resources:
@@ -92,7 +125,7 @@ resources:
     FrontendBucket:
       Type: AWS::S3::Bucket
       Properties:
-        BucketName: sahay-frontend-${aws:accountId}-${sls:stage}
+        BucketName: sahay-frontend-${aws:accountId}-${sls:stage}-${aws:region}
         WebsiteConfiguration:
           IndexDocument: index.html
           ErrorDocument: index.html

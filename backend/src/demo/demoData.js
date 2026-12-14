@@ -212,6 +212,7 @@ function buildDemoEmployee(rawEmployee, index, meetingMap, slackMap) {
 
   const sentimentScore = Number(seed.sentimentScore || 70);
   const healthScore = Number(seed.healthScore || 72);
+  const engagementScore = Number(seed.engagementScore || healthScore);
   const riskScore = Number(seed.riskScore || 40);
   const confidence = Number(seed.confidence || 0.82);
   const riskLevel = String(seed.riskLevel || 'Low');
@@ -272,6 +273,8 @@ function buildDemoEmployee(rawEmployee, index, meetingMap, slackMap) {
         score: healthScore,
         band: healthScore >= 80 ? 'Strong' : healthScore >= 60 ? 'Healthy' : 'Watch',
       },
+      engagementScore,
+      engagementBand: healthScore >= 80 ? 'High' : healthScore >= 60 ? 'Moderate' : 'Low',
       retentionRisk: {
         level: riskLevel,
         score: riskScore,

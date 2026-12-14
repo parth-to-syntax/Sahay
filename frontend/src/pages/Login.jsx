@@ -1,180 +1,164 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Mail, Lock } from "lucide-react";
-
-const VIDEO_URL =
-  "https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260302_085640_276ea93b-d7da-4418-a09b-2aa5b490e838.mp4";
-
-const GEIST = "'Geist', 'Barlow', sans-serif";
-
-function AuthVideo() {
-  const videoRef = useRef(null);
-  useEffect(() => {
-    const v = videoRef.current;
-    if (!v) return;
-    v.muted = true;
-    v.play().catch(() => {});
-  }, []);
-
-  return (
-    <>
-      <video
-        ref={videoRef}
-        autoPlay loop muted playsInline preload="auto"
-        style={{
-          position: "fixed", top: 0, left: 0,
-          width: "100%", height: "100%",
-          objectFit: "cover",
-          transform: "scaleY(-1)",
-          zIndex: -2,
-        }}
-      >
-        <source src={VIDEO_URL} type="video/mp4" />
-      </video>
-      {/* gradient overlay — same as hero */}
-      <div
-        style={{
-          position: "fixed", inset: 0, zIndex: -1,
-          background:
-            "linear-gradient(to bottom, rgba(255,255,255,0) 26.416%, rgba(255,255,255,0.85) 66.943%)",
-        }}
-      />
-      {/* lighter frosted overlay so form stays readable */}
-      <div
-        style={{
-          position: "fixed", inset: 0, zIndex: -1,
-          background: "rgba(255,255,255,0.35)",
-        }}
-      />
-    </>
-  );
-}
+import { AlertCircle, ArrowRight, Lock, Mail, Sparkles } from "lucide-react";
+import { PublicNavbar } from "../components/layout/PublicNavbar";
+import { useSaas } from "../context/SaasContext";
 
 export function Login() {
   const navigate = useNavigate();
+  const { loginUser, switchOrganization, pushToast } = useSaas();
+
   const [username, setUsername] = useState("emp1");
   const [password, setPassword] = useState("emp123");
+  const [error, setError] = useState("");
 
-  const handleLogin = () => {
-    if (username === "emp1" && password === "emp123") {
-      navigate("/dashboard");
-    } else {
-      alert("Invalid credentials. Please use emp1 and emp123");
+  function handleSubmit(e) {
+    e.preventDefault();
+    const id = username.trim();
+    const pwd = password.trim();
+
+    if (!id || !pwd) {
+      setError("Enter your workspace identifier and password.");
+      return;
     }
-  };
+
+    if (id === "emp1" && pwd === "emp123") {
+      switchOrganization("org-live");
+      loginUser({
+        name: "Parth Srivastava",
+        email: "parth.srivastava660@gmail.com",
+        role: "CHRO / Admin",
+      });
+      pushToast({ title: "Signed in to Primary Organization", variant: "success" });
+      navigate("/dashboard");
+      return;
+    }
+
+    if (id.includes("@") && pwd.length >= 6) {
+      switchOrganization("org-live");
+      loginUser({
+        name: id.split("@")[0].replace(/[._-]/g, " "),
+        email: id,
+        role: "Workspace Member",
+      });
+      pushToast({ title: "Signed in", variant: "success" });
+      navigate("/dashboard");
+      return;
+    }
+
+    setError("Invalid credentials. Use workspace credentials (demo login: emp1 / emp123) or open the Demo Workspace.");
+  }
+
+  function handleDemoAccess() {
+    switchOrganization("demo");
+    loginUser({ name: "Demo Previewer", email: "demo@northstar.demo", role: "CHRO Preview" });
+    navigate("/dashboard");
+  }
 
   return (
-    <div
-      className="relative min-h-screen flex flex-col items-center justify-center px-4"
-      style={{ fontFamily: GEIST }}
-    >
-      <AuthVideo />
+    <div className="min-h-screen flex flex-col bg-[var(--sahay-bg)]">
+      <PublicNavbar />
 
-      {/* Top logo */}
-      <div className="fixed top-0 left-0 right-0 z-50 px-8 py-5">
-        <Link to="/" style={{ fontFamily: GEIST, fontWeight: 600, fontSize: "20px", color: "#1f2937", textDecoration: "none", letterSpacing: "-0.03em" }}>
-          SAHAY
-        </Link>
-      </div>
+      <main className="flex-1 flex items-center justify-center px-4 py-12">
+        <div className="w-full max-w-md space-y-5">
+          <div className="sahay-card p-6 sm:p-8 space-y-6">
+            <div>
+              <span className="text-[12px] font-semibold uppercase tracking-wider text-[var(--sahay-primary)]">
+                Workspace Access
+              </span>
+              <h1 className="text-[24px] font-semibold text-[var(--sahay-heading)] mt-1">
+                Sign in to SAHAY
+              </h1>
+              <p className="text-[13px] text-[var(--sahay-muted)] mt-1">
+                Start immediately with our preloaded Demo Account or sign in to your organization tenant.
+              </p>
+            </div>
 
-      {/* Card */}
-      <div
-        style={{
-          width: "100%",
-          maxWidth: "420px",
-          background: "#fff",
-          borderRadius: "20px",
-          boxShadow: "0px 24px 60px rgba(0,0,0,0.10), 0px 4px 16px rgba(0,0,0,0.06)",
-          padding: "40px 36px",
-          border: "1px solid rgba(0,0,0,0.06)",
-          position: "relative",
-          zIndex: 10,
-        }}
-      >
-        {/* Card header */}
-        <div style={{ textAlign: "center", marginBottom: "28px" }}>
-          <p style={{ fontWeight: 700, fontSize: "22px", color: "#0f0f0f", letterSpacing: "-0.04em" }}>
-            SAHAY
-          </p>
-          <h1 style={{ fontWeight: 500, fontSize: "18px", color: "#1f2937", marginTop: "4px", letterSpacing: "-0.02em" }}>
-            Sign in to your account
-          </h1>
-          <p style={{ fontSize: "13px", color: "#6b7280", marginTop: "4px" }}>
-            Welcome back, HR leader.
+            <button
+              type="button"
+              onClick={handleDemoAccess}
+              className="sahay-btn-primary w-full py-2.5 inline-flex items-center justify-center gap-2"
+            >
+              <Sparkles className="w-4 h-4" />
+              Continue with Sample Demo Account
+            </button>
+
+            <div className="relative py-1">
+              <div className="border-t border-[var(--sahay-border)]" />
+              <span className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 bg-[var(--sahay-surface)] px-2.5 text-[11px] uppercase tracking-wider text-[var(--sahay-muted)]">
+                Or sign in with organization ID
+              </span>
+            </div>
+
+            {error && (
+              <div
+                role="alert"
+                className="rounded-lg border border-[var(--sahay-danger)]/35 bg-[var(--sahay-danger-bg)] px-3.5 py-2.5 text-[12.5px] text-[var(--sahay-danger)] flex items-start gap-2"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{error}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div>
+                <label htmlFor="login-id" className="block text-[12.5px] font-medium text-[var(--sahay-heading)] mb-1.5">
+                  Work email or workspace ID
+                </label>
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-[var(--sahay-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    id="login-id"
+                    type="text"
+                    value={username}
+                    onChange={(e) => {
+                      setUsername(e.target.value);
+                      setError("");
+                    }}
+                    placeholder="emp1 or name@company.com"
+                    className="sahay-input w-full pl-9 pr-3 py-2.5"
+                    autoComplete="username"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="login-password" className="block text-[12.5px] font-medium text-[var(--sahay-heading)] mb-1.5">
+                  Password
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-[var(--sahay-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    id="login-password"
+                    type="password"
+                    value={password}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      setError("");
+                    }}
+                    className="sahay-input w-full pl-9 pr-3 py-2.5"
+                    autoComplete="current-password"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                className="sahay-btn-secondary w-full py-2.5 inline-flex items-center justify-center gap-2"
+              >
+                Sign in to Live Organization <ArrowRight className="w-4 h-4" />
+              </button>
+            </form>
+          </div>
+
+          <p className="text-center text-[13px] text-[var(--sahay-muted)]">
+            New organization?{" "}
+            <Link to="/signup" className="font-medium text-[var(--sahay-primary)] hover:underline">
+              Start Free Trial &amp; Onboarding
+            </Link>
           </p>
         </div>
-
-        {/* Fields */}
-        <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
-          <label style={{ display: "flex", flexDirection: "column", gap: "5px", fontSize: "13px", fontWeight: 500, color: "#374151" }}>
-            Email address
-            <div style={{ position: "relative" }}>
-              <Mail style={{ position: "absolute", left: "12px", top: "50%", transform: "translateY(-50%)", width: "15px", height: "15px", color: "#9ca3af" }} />
-              <input
-                type="text"
-                placeholder="emp1"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                style={{
-                  width: "100%", paddingLeft: "38px", paddingRight: "14px",
-                  paddingTop: "10px", paddingBottom: "10px",
-                  borderRadius: "10px", border: "1px solid #e5e7eb",
-                  background: "#fafafa", fontSize: "14px", color: "#1f2937",
-                  outline: "none", boxSizing: "border-box",
-                  fontFamily: GEIST,
-                }}
-              />
-            </div>
-          </label>
-
-          <label style={{ display: "flex", flexDirection: "column", gap: "5px", fontSize: "13px", fontWeight: 500, color: "#374151" }}>
-            Password
-            <div style={{ position: "relative" }}>
-              <Lock style={{ position: "absolute", left: "12px", top: "50%", transform: "translateY(-50%)", width: "15px", height: "15px", color: "#9ca3af" }} />
-              <input
-                type="password"
-                placeholder="emp123"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                style={{
-                  width: "100%", paddingLeft: "38px", paddingRight: "14px",
-                  paddingTop: "10px", paddingBottom: "10px",
-                  borderRadius: "10px", border: "1px solid #e5e7eb",
-                  background: "#fafafa", fontSize: "14px", color: "#1f2937",
-                  outline: "none", boxSizing: "border-box",
-                  fontFamily: GEIST,
-                }}
-              />
-            </div>
-          </label>
-        </div>
-
-        {/* Submit */}
-        <button
-          onClick={handleLogin}
-          style={{
-            marginTop: "20px",
-            width: "100%",
-            padding: "12px",
-            borderRadius: "12px",
-            border: "none",
-            background: "linear-gradient(145deg, #2a2a2a 0%, #1a1a1a 50%, #111 100%)",
-            color: "#fff",
-            fontFamily: GEIST,
-            fontWeight: 500,
-            fontSize: "14px",
-            cursor: "pointer",
-            letterSpacing: "-0.01em",
-            boxShadow: "inset -4px -6px 25px 0px rgba(201,201,201,0.08), inset 4px 4px 10px 0px rgba(29,29,29,0.24)",
-            transition: "opacity 0.2s",
-          }}
-          onMouseOver={(e) => (e.currentTarget.style.opacity = "0.88")}
-          onMouseOut={(e)  => (e.currentTarget.style.opacity = "1")}
-        >
-          Login
-        </button>
-
-      </div>
+      </main>
     </div>
   );
 }

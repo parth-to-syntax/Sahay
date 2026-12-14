@@ -804,4 +804,24 @@ export async function syncLatestSignals(options = {}) {
   return result;
 }
 
-export { BACKEND_BASE_URL };
+export async function getBackendHealth() {
+  return request("/health");
+}
+
+export async function getGoogleCalendarStatus() {
+  return request("/api/calendar/google/status");
+}
+
+export async function getIngestionSourceCheck(employeeEmail, historicalMode = true) {
+  const email = String(employeeEmail || "").trim().toLowerCase();
+  if (!email) {
+    throw new Error("Employee email is required for source check");
+  }
+  const params = new URLSearchParams({
+    employeeEmail: email,
+    historicalMode: String(Boolean(historicalMode)),
+  });
+  return request(`/api/intelligence/ingestion/source-check?${params.toString()}`);
+}
+
+export { BACKEND_BASE_URL, ORG_ID };

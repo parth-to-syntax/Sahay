@@ -1,52 +1,75 @@
+import { Suspense, lazy } from "react";
 import { BrowserRouter as Router, Routes, Route, useLocation } from "react-router-dom";
-import { AnimatePresence, motion } from "motion/react";
-import { Navbar } from "./components/Navbar";
-import { Footer } from "./components/Footer";
-import { Dashboard } from "./pages/Dashboard";
+import { AnimatePresence, MotionConfig, motion as Motion } from "motion/react";
+import { ThemeProvider } from "./context/ThemeContext";
+import { SaasProvider } from "./context/SaasContext";
+import { AppShell } from "./components/layout/AppShell";
+import { ToastNotification } from "./components/ui/ToastNotification";
+import { LandingPage } from "./pages/LandingPage";
+import { PricingPage } from "./pages/PricingPage";
+import { FeaturesPage } from "./pages/FeaturesPage";
+import { SecurityPage } from "./pages/SecurityPage";
+import { AboutPage } from "./pages/AboutPage";
 import { Login } from "./pages/Login";
+import { SignupPage } from "./pages/SignupPage";
 
-import { Employees } from "./pages/Employees";
-import { EmployeeProfile } from "./pages/EmployeeProfile";
-import { Chatbot } from "./pages/Chatbot";
-import { MeetingSummary } from "./pages/MeetingSummary";
-import { Profile } from "./pages/Profile";
-import { AiInsights } from "./pages/AiInsights";
-import { HeroSection } from "./components/HeroSection";
+const Dashboard = lazy(() => import("./pages/Dashboard").then((m) => ({ default: m.Dashboard })));
+const Employees = lazy(() => import("./pages/Employees").then((m) => ({ default: m.Employees })));
+const EmployeeProfile = lazy(() =>
+  import("./pages/EmployeeProfile").then((m) => ({ default: m.EmployeeProfile }))
+);
+const AiInsights = lazy(() => import("./pages/AiInsights").then((m) => ({ default: m.AiInsights })));
+const RetentionIntelligence = lazy(() =>
+  import("./pages/RetentionIntelligence").then((m) => ({ default: m.RetentionIntelligence }))
+);
+const MeetingSummary = lazy(() =>
+  import("./pages/MeetingSummary").then((m) => ({ default: m.MeetingSummary }))
+);
+const Chatbot = lazy(() => import("./pages/Chatbot").then((m) => ({ default: m.Chatbot })));
+const IntegrationsPage = lazy(() =>
+  import("./pages/IntegrationsPage").then((m) => ({ default: m.IntegrationsPage }))
+);
+const DataSourcesPage = lazy(() =>
+  import("./pages/DataSourcesPage").then((m) => ({ default: m.DataSourcesPage }))
+);
+const ReportsPage = lazy(() => import("./pages/ReportsPage").then((m) => ({ default: m.ReportsPage })));
+const SettingsPage = lazy(() =>
+  import("./pages/SettingsPage").then((m) => ({ default: m.SettingsPage }))
+);
+const BillingPage = lazy(() => import("./pages/BillingPage").then((m) => ({ default: m.BillingPage })));
+const Profile = lazy(() => import("./pages/Profile").then((m) => ({ default: m.Profile })));
+const HelpDocsPage = lazy(() =>
+  import("./pages/HelpDocsPage").then((m) => ({ default: m.HelpDocsPage }))
+);
 
-/* ── Landing layout: NO navbar, no top padding ── */
-function LandingLayout({ children }) {
+function RouteLoadingFallback() {
   return (
-    <div className="landing-shell min-h-screen flex flex-col text-[#1f2937] overflow-x-hidden">
-      <main className="flex-1 w-full m-0 p-0">{children}</main>
-      <Footer />
-    </div>
-  );
-}
-
-/* ── App layout: WITH navbar + top-padding for fixed bar ── */
-function AppLayout({ children }) {
-  return (
-    <div className="app-shell min-h-screen flex flex-col text-[#1f2937] font-sans overflow-x-hidden">
-      <div className="app-shell-glow" aria-hidden="true" />
-      <Navbar />
-      <main className="app-shell-main flex-1 w-full pt-24 pb-12 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
-        {children}
-      </main>
-      <Footer />
+    <div className="p-8 text-[13px] text-[var(--sahay-muted)]" role="status">
+      Loading workspace module...
     </div>
   );
 }
 
 function RouteTransition({ children }) {
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 14, filter: "blur(6px)" }}
-      animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
-      exit={{ opacity: 0, y: -10, filter: "blur(4px)" }}
-      transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
+    <Motion.div
+      initial={{ opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: -4 }}
+      transition={{ duration: 0.16, ease: "easeOut" }}
     >
       {children}
-    </motion.div>
+    </Motion.div>
+  );
+}
+
+function AppPage({ children }) {
+  return (
+    <AppShell>
+      <RouteTransition>
+        <Suspense fallback={<RouteLoadingFallback />}>{children}</Suspense>
+      </RouteTransition>
+    </AppShell>
   );
 }
 
@@ -56,28 +79,35 @@ function AnimatedRoutes() {
   return (
     <AnimatePresence mode="wait" initial={false}>
       <Routes location={location} key={location.pathname}>
-        {/* Landing — no navbar */}
-        <Route
-          path="/"
-          element={(
-            <RouteTransition>
-              <LandingLayout><HeroSection /></LandingLayout>
-            </RouteTransition>
-          )}
-        />
-
-        {/* Auth — self-contained full-screen */}
+        {/* Public Commercial Website */}
+        <Route path="/" element={<RouteTransition><LandingPage /></RouteTransition>} />
+        <Route path="/pricing" element={<RouteTransition><PricingPage /></RouteTransition>} />
+        <Route path="/features" element={<RouteTransition><FeaturesPage /></RouteTransition>} />
+        <Route path="/security" element={<RouteTransition><SecurityPage /></RouteTransition>} />
+        <Route path="/about" element={<RouteTransition><AboutPage /></RouteTransition>} />
         <Route path="/login" element={<RouteTransition><Login /></RouteTransition>} />
+        <Route path="/signup" element={<RouteTransition><SignupPage /></RouteTransition>} />
 
+        {/* Authenticated SaaS Workspace */}
+        <Route path="/dashboard" element={<AppPage><Dashboard /></AppPage>} />
+        <Route path="/employees" element={<AppPage><Employees /></AppPage>} />
+        <Route path="/employees/:id" element={<AppPage><EmployeeProfile /></AppPage>} />
+        <Route path="/ai-insights" element={<AppPage><AiInsights /></AppPage>} />
+        <Route path="/retention" element={<AppPage><RetentionIntelligence /></AppPage>} />
+        <Route path="/meeting-summary" element={<AppPage><MeetingSummary /></AppPage>} />
+        <Route path="/chatbot" element={<AppPage><Chatbot /></AppPage>} />
+        <Route path="/integrations" element={<AppPage><IntegrationsPage /></AppPage>} />
+        <Route path="/data-sources" element={<AppPage><DataSourcesPage /></AppPage>} />
+        <Route path="/reports" element={<AppPage><ReportsPage /></AppPage>} />
+        <Route path="/settings" element={<AppPage><SettingsPage /></AppPage>} />
+        <Route path="/settings/team" element={<AppPage><SettingsPage /></AppPage>} />
+        <Route path="/billing" element={<AppPage><BillingPage /></AppPage>} />
+        <Route path="/profile" element={<AppPage><Profile /></AppPage>} />
+        <Route path="/help" element={<AppPage><HelpDocsPage mode="help" /></AppPage>} />
+        <Route path="/docs" element={<AppPage><HelpDocsPage mode="docs" /></AppPage>} />
 
-        {/* Authenticated app — navbar visible */}
-        <Route path="/dashboard" element={<RouteTransition><AppLayout><Dashboard /></AppLayout></RouteTransition>} />
-        <Route path="/employees" element={<RouteTransition><AppLayout><Employees /></AppLayout></RouteTransition>} />
-        <Route path="/employees/:id" element={<RouteTransition><AppLayout><EmployeeProfile /></AppLayout></RouteTransition>} />
-        <Route path="/chatbot" element={<RouteTransition><AppLayout><Chatbot /></AppLayout></RouteTransition>} />
-        <Route path="/ai-insights" element={<RouteTransition><AppLayout><AiInsights /></AppLayout></RouteTransition>} />
-        <Route path="/meeting-summary" element={<RouteTransition><AppLayout><MeetingSummary /></AppLayout></RouteTransition>} />
-        <Route path="/profile" element={<RouteTransition><AppLayout><Profile /></AppLayout></RouteTransition>} />
+        {/* Fallback */}
+        <Route path="*" element={<RouteTransition><LandingPage /></RouteTransition>} />
       </Routes>
     </AnimatePresence>
   );
@@ -85,9 +115,16 @@ function AnimatedRoutes() {
 
 function App() {
   return (
-    <Router>
-      <AnimatedRoutes />
-    </Router>
+    <MotionConfig reducedMotion="user">
+      <ThemeProvider>
+        <SaasProvider>
+          <Router>
+            <AnimatedRoutes />
+            <ToastNotification />
+          </Router>
+        </SaasProvider>
+      </ThemeProvider>
+    </MotionConfig>
   );
 }
 

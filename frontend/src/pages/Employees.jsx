@@ -1,10 +1,25 @@
-import { useCallback, useEffect, useState } from "react";
-import { RefreshCw, Search } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { LayoutGrid, List, RefreshCw, Search, Users } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { listEmployees, refreshEmployeePipeline, syncBambooHrEmployees, syncLatestSignals } from "../lib/api";
+import {
+  listEmployees,
+  refreshEmployeePipeline,
+  syncBambooHrEmployees,
+  syncLatestSignals,
+} from "../lib/api";
+import { useSaas } from "../context/SaasContext";
+import { DEMO_SUMMARY } from "../data/demoWorkspace";
+import { PageHeader } from "../components/ui/PageHeader";
+import { EmployeeTable } from "../components/ui/EmployeeTable";
+import { EmployeeAvatar } from "../components/ui/EmployeeAvatar";
+import { StatusBadge, mapRiskToVariant } from "../components/ui/StatusBadge";
+import { SkeletonTableRows } from "../components/ui/SkeletonLoader";
+import { ErrorState } from "../components/ui/ErrorState";
+import { EmptyState } from "../components/ui/EmptyState";
 
 const REFRESH_POLL_INTERVAL_MS = 2500;
 const REFRESH_POLL_MAX_ATTEMPTS = 12;
+const PAGE_SIZE = 10;
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -29,33 +44,53 @@ function buildRefreshFingerprint(person) {
 
 function hasEmployeeRefreshed(before, after) {
   if (!after) return false;
-
-  const beforeUpdatedAt = toTime(before?.updatedAt);
-  const afterUpdatedAt = toTime(after?.updatedAt);
-  if (afterUpdatedAt > beforeUpdatedAt) {
-    return true;
-  }
-
+  if (toTime(after?.updatedAt) > toTime(before?.updatedAt)) return true;
   return buildRefreshFingerprint(before) !== buildRefreshFingerprint(after);
 }
 
 export function Employees() {
   const navigate = useNavigate();
+  const { activeOrg, pushToast, markSyncedNow } = useSaas();
+  const isDemo = Boolean(activeOrg?.isDemo);
+
   const [search, setSearch] = useState("");
+  const [deptFilter, setDeptFilter] = useState("all");
+  const [healthFilter, setHealthFilter] = useState("all");
+  const [sortKey, setSortKey] = useState("name");
+  const [sortDir, setSortDir] = useState("asc");
+  const [viewMode, setViewMode] = useState("table");
+  const [page, setPage] = useState(1);
+
   const [employees, setEmployees] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState("");
-  const [refreshNotice, setRefreshNotice] = useState("");
   const [refreshingByEmail, setRefreshingByEmail] = useState({});
   const [refreshStatusByEmail, setRefreshStatusByEmail] = useState({});
   const [isBulkSyncing, setIsBulkSyncing] = useState(false);
   const [isSignalSyncing, setIsSignalSyncing] = useState(false);
 
   const loadEmployees = useCallback(async ({ withLoader = true } = {}) => {
+    if (isDemo) {
+      if (withLoader) setIsLoading(true);
+      setEmployees(
+        DEMO_SUMMARY.employees.map((e) => ({
+          ...e,
+          sentimentScoreRaw: e.sentimentScore,
+          score: e.healthScore,
+          sentiment: e.sentimentTrend,
+          risk: e.riskLevel,
+          riskScore: Math.max(0, 100 - Number(e.healthScore || 70)),
+          confidence: 0.88,
+        }))
+      );
+      setError("");
+      if (withLoader) setIsLoading(false);
+      return;
+    }
     try {
       if (withLoader) setIsLoading(true);
       const data = await listEmployees();
-      setEmployees(data);
+      setEmployees(Array.isArray(data) ? data : []);
       setError("");
     } catch (err) {
       setEmployees([]);
@@ -63,7 +98,7 @@ export function Employees() {
     } finally {
       if (withLoader) setIsLoading(false);
     }
-  }, []);
+  }, [isDemo]);
 
   useEffect(() => {
     loadEmployees();
@@ -78,49 +113,41 @@ export function Employees() {
       await sleep(REFRESH_POLL_INTERVAL_MS);
       const rows = await listEmployees();
       setEmployees(rows);
-
       const latest = rows.find((item) => String(item?.email || "").toLowerCase() === email);
       if (hasEmployeeRefreshed(beforeSnapshot, latest)) {
         return { updated: true, latest };
       }
     }
-
     return { updated: false, latest: null };
   }
 
   async function handleRefreshEmployee(person) {
     const email = String(person?.email || "").toLowerCase();
-    if (!email || refreshingByEmail[email]) {
-      return;
-    }
+    if (!email || refreshingByEmail[email]) return;
 
     const baseline = employees.find((item) => String(item?.email || "").toLowerCase() === email) || person;
-
     setError("");
-    setRefreshNotice("");
     setRefreshingByEmail((prev) => ({ ...prev, [email]: true }));
     setRefreshStatus(email, "starting");
-    setRefreshNotice(`Starting refresh for ${person.name || email}...`);
+    pushToast({ title: `Queued analysis for ${person.name || email}`, variant: "info" });
 
     try {
       await refreshEmployeePipeline(email, "manual-refresh");
       setRefreshStatus(email, "polling");
-      setRefreshNotice(`Refresh accepted for ${person.name || email}. Checking for updated AI summary...`);
-
       const pollResult = await pollEmployeeRefresh(email, baseline);
       if (pollResult.updated) {
         setRefreshStatus(email, "updated");
-        setRefreshNotice(`AI summary updated for ${person.name || email}.`);
+        markSyncedNow();
+        pushToast({ title: `Analysis updated for ${person.name || email}`, variant: "success" });
       } else {
         setRefreshStatus(email, "queued");
-        setRefreshNotice(`Refresh is still processing for ${person.name || email}. It remains queued in the background.`);
+        pushToast({ title: "Refresh queued in background", description: email, variant: "info" });
       }
     } catch (err) {
       setRefreshStatus(email, "error");
-      setError(err?.message || "Unable to trigger refresh for employee");
+      pushToast({ title: "Refresh failed", description: err?.message, variant: "danger" });
     } finally {
       setRefreshingByEmail((prev) => ({ ...prev, [email]: false }));
-
       setTimeout(() => {
         setRefreshStatusByEmail((prev) => {
           const next = { ...prev };
@@ -142,218 +169,325 @@ export function Employees() {
   }
 
   async function handleSyncAllBambooHr() {
-    if (isBulkSyncing) {
-      return;
-    }
-
+    if (isBulkSyncing) return;
     setError("");
-    setRefreshNotice("Starting BambooHR sync for all employees...");
     setIsBulkSyncing(true);
-
     try {
-      const result = await syncBambooHrEmployees({
-        runPipeline: false,
-        continueOnError: true,
-      });
-
+      const result = await syncBambooHrEmployees({ runPipeline: false, continueOnError: true });
       const total = Number(result?.totalCandidates || 0);
       const accepted = Number(result?.acceptedCount || 0);
-      const failed = Number(result?.errorCount || 0);
-
-      setRefreshNotice(
-        `BambooHR sync completed: ${accepted}/${total} employees updated${failed > 0 ? `, ${failed} failed` : ""}.`
-      );
-
+      pushToast({
+        title: "BambooHR sync complete",
+        description: `${accepted}/${total} employee records updated.`,
+        variant: "success",
+      });
+      markSyncedNow();
       await loadEmployees({ withLoader: false });
     } catch (err) {
-      setError(err?.message || "Unable to sync BambooHR employees");
+      pushToast({ title: "BambooHR sync failed", description: err?.message, variant: "danger" });
     } finally {
       setIsBulkSyncing(false);
     }
   }
 
   async function handleSyncLatestSignals() {
-    if (isSignalSyncing) {
-      return;
-    }
-
+    if (isSignalSyncing) return;
     setError("");
-    setRefreshNotice("Syncing latest Slack users and meeting transcripts...");
     setIsSignalSyncing(true);
-
     try {
       const result = await syncLatestSignals({ runPipeline: false, transcriptLimit: 25 });
-      const transcriptsSeen = Number(result?.fireflies?.transcriptsSeen || 0);
-      const slackMessagesSeen = Number(result?.slackMessages?.messagesSeen || 0);
-      const slackChannelsProcessed = Number(result?.slackMessages?.channelsProcessed || 0);
-      const accepted = Number(result?.pipeline?.acceptedCount || 0);
-      const total = Number(result?.pipeline?.totalCandidates || 0);
-      const warningCount = Array.isArray(result?.warnings) ? result.warnings.length : 0;
-
-      setRefreshNotice(
-        `Latest signals synced: transcripts ${transcriptsSeen}, Slack messages ${slackMessagesSeen} across ${slackChannelsProcessed} channels, bulk pipeline disabled (${accepted}/${total}), warnings ${warningCount}. Use per-employee Refresh for targeted AI runs.`
-      );
-
+      pushToast({
+        title: "Signals synced",
+        description: `${Number(result?.fireflies?.transcriptsSeen || 0)} transcripts, ${Number(result?.slackMessages?.messagesSeen || 0)} Slack messages.`,
+        variant: "success",
+      });
+      markSyncedNow();
       await loadEmployees({ withLoader: false });
     } catch (err) {
-      setError(err?.message || "Unable to sync latest Slack and meeting signals");
+      pushToast({ title: "Signal sync failed", description: err?.message, variant: "danger" });
     } finally {
       setIsSignalSyncing(false);
     }
   }
 
-  const filteredEmployees = employees.filter((emp) => {
-    const term = search.toLowerCase();
-    return (
-      emp.name.toLowerCase().includes(term) ||
-      emp.dept.toLowerCase().includes(term) ||
-      emp.role.toLowerCase().includes(term)
-    );
-  });
+  const departments = useMemo(() => {
+    const set = new Set(employees.map((e) => String(e?.dept || "").trim()).filter(Boolean));
+    return Array.from(set).sort();
+  }, [employees]);
+
+  const filteredAndSorted = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    const list = employees.filter((emp) => {
+      const matchesSearch =
+        !term ||
+        String(emp?.name || "").toLowerCase().includes(term) ||
+        String(emp?.dept || "").toLowerCase().includes(term) ||
+        String(emp?.role || "").toLowerCase().includes(term) ||
+        String(emp?.email || "").toLowerCase().includes(term);
+
+      const matchesDept = deptFilter === "all" || emp?.dept === deptFilter;
+
+      const health = Number(emp?.healthScore ?? emp?.score ?? 0);
+      const matchesHealth =
+        healthFilter === "all" ||
+        (healthFilter === "attention" && ["Critical", "High"].includes(emp?.risk)) ||
+        (healthFilter === "monitor" && health >= 41 && health <= 65) ||
+        (healthFilter === "healthy" && health > 65);
+
+      return matchesSearch && matchesDept && matchesHealth;
+    });
+
+    const dir = sortDir === "desc" ? -1 : 1;
+    return [...list].sort((a, b) => {
+      if (sortKey === "healthScore") {
+        return (Number(a?.healthScore || 0) - Number(b?.healthScore || 0)) * dir;
+      }
+      return String(a?.[sortKey] || "").localeCompare(String(b?.[sortKey] || "")) * dir;
+    });
+  }, [employees, search, deptFilter, healthFilter, sortKey, sortDir]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredAndSorted.length / PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages);
+  const paginated = filteredAndSorted.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+
+  function handleSort(key) {
+    if (sortKey === key) {
+      setSortDir((prev) => (prev === "asc" ? "desc" : "asc"));
+    } else {
+      setSortKey(key);
+      setSortDir("asc");
+    }
+  }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-[#1f2937]">Employees</h1>
-          <p className="text-gray-500 mt-1">
-            {isLoading ? "Loading live workforce data..." : "Manage and track your entire workforce here."}
-          </p>
-        </div>
+    <div className="space-y-5">
+      <PageHeader
+        title="Employee Intelligence Directory"
+        subtitle="Monitor workforce health, engagement signals, and profile freshness across departments."
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={handleSyncAllBambooHr}
+              disabled={isBulkSyncing}
+              className="sahay-btn-secondary inline-flex items-center gap-1.5 px-3 py-2 disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isBulkSyncing ? "animate-spin" : ""}`} />
+              {isBulkSyncing ? "Syncing BambooHR..." : "Sync BambooHR"}
+            </button>
+            <button
+              type="button"
+              onClick={handleSyncLatestSignals}
+              disabled={isSignalSyncing}
+              className="sahay-btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isSignalSyncing ? "animate-spin" : ""}`} />
+              {isSignalSyncing ? "Syncing Signals..." : "Sync Latest Signals"}
+            </button>
+          </>
+        }
+      />
 
-        <div className="flex w-full sm:w-auto items-center gap-2">
-          <button
-            type="button"
-            onClick={handleSyncAllBambooHr}
-            disabled={isBulkSyncing}
-            className="inline-flex items-center gap-2 rounded-md border border-[#1f7a6c]/30 px-3 py-2 text-sm font-medium text-[#1f7a6c] hover:bg-[#1f7a6c]/10 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            <RefreshCw className={`w-4 h-4 ${isBulkSyncing ? "animate-spin" : ""}`} />
-            {isBulkSyncing ? "Syncing BambooHR..." : "Sync BambooHR"}
-          </button>
-
-          <button
-            type="button"
-            onClick={handleSyncLatestSignals}
-            disabled={isSignalSyncing}
-            className="inline-flex items-center gap-2 rounded-md border border-[#1f7a6c]/30 px-3 py-2 text-sm font-medium text-[#1f7a6c] hover:bg-[#1f7a6c]/10 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            <RefreshCw className={`w-4 h-4 ${isSignalSyncing ? "animate-spin" : ""}`} />
-            {isSignalSyncing ? "Syncing Latest Slack + Meetings..." : "Sync Latest Slack + Meetings"}
-          </button>
-
-          <div className="relative w-full sm:w-72">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+      {/* Filter Toolbar */}
+      <div className="sahay-card p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="flex flex-1 flex-wrap items-center gap-2.5">
+          <div className="relative flex-1 min-w-[220px] max-w-sm">
+            <Search className="w-4 h-4 text-[var(--sahay-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
-              placeholder="Search by name, dept, or role..."
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-[#1f7a6c]/50 focus:border-[#1f7a6c] bg-white transition-colors"
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
+              placeholder="Search name, email, role, department..."
+              className="sahay-input w-full pl-9 pr-3 py-2"
             />
+          </div>
+
+          <select
+            aria-label="Filter by department"
+            value={deptFilter}
+            onChange={(e) => {
+              setDeptFilter(e.target.value);
+              setPage(1);
+            }}
+            className="sahay-input px-3 py-2"
+          >
+            <option value="all">All departments</option>
+            {departments.map((d) => (
+              <option key={d} value={d}>
+                {d}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter by workforce health"
+            value={healthFilter}
+            onChange={(e) => {
+              setHealthFilter(e.target.value);
+              setPage(1);
+            }}
+            className="sahay-input px-3 py-2"
+          >
+            <option value="all">All health states</option>
+            <option value="attention">Requires Review (Critical/High)</option>
+            <option value="monitor">Monitor (41–65)</option>
+            <option value="healthy">Healthy (&gt;65)</option>
+          </select>
+        </div>
+
+        <div className="flex items-center justify-between md:justify-end gap-2">
+          <span className="text-[12px] text-[var(--sahay-muted)] tabular-nums">
+            {filteredAndSorted.length} employee{filteredAndSorted.length === 1 ? "" : "s"}
+          </span>
+          <div className="inline-flex rounded-lg border border-[var(--sahay-border)] p-0.5 bg-[var(--sahay-surface-secondary)]">
+            <button
+              type="button"
+              onClick={() => setViewMode("table")}
+              aria-label="Table view"
+              className={`p-1.5 rounded-md ${
+                viewMode === "table"
+                  ? "bg-[var(--sahay-surface)] text-[var(--sahay-heading)] shadow-xs"
+                  : "text-[var(--sahay-muted)]"
+              }`}
+            >
+              <List className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("grid")}
+              aria-label="Grid view"
+              className={`p-1.5 rounded-md ${
+                viewMode === "grid"
+                  ? "bg-[var(--sahay-surface)] text-[var(--sahay-heading)] shadow-xs"
+                  : "text-[var(--sahay-muted)]"
+              }`}
+            >
+              <LayoutGrid className="w-4 h-4" />
+            </button>
           </div>
         </div>
       </div>
 
       {error && (
-        <div className="text-sm text-amber-700 bg-amber-50 border border-amber-200 px-4 py-2 rounded-lg">
-          Live API unavailable: {error}.
+        <ErrorState
+          title="Unable to load employee directory"
+          message={error}
+          onRetry={() => loadEmployees()}
+        />
+      )}
+
+      {isLoading ? (
+        <SkeletonTableRows rows={6} cols={6} />
+      ) : paginated.length === 0 ? (
+        <EmptyState
+          icon={Users}
+          title="No employees match these filters"
+          description="Try clearing your search or department filters, or sync your BambooHR directory."
+          actionLabel="Reset filters"
+          onAction={() => {
+            setSearch("");
+            setDeptFilter("all");
+            setHealthFilter("all");
+          }}
+        />
+      ) : viewMode === "table" ? (
+        <EmployeeTable
+          employees={paginated}
+          sortKey={sortKey}
+          sortDir={sortDir}
+          onSort={handleSort}
+          onSelectEmployee={(person) => navigate(`/employees/${encodeURIComponent(person.email)}`)}
+          onRefreshEmployee={handleRefreshEmployee}
+          refreshingByEmail={refreshingByEmail}
+          getRefreshLabel={getRefreshButtonLabel}
+        />
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {paginated.map((person) => {
+            const email = String(person?.email || "").toLowerCase();
+            return (
+              <div
+                key={person.id || email}
+                onClick={() => email && navigate(`/employees/${encodeURIComponent(email)}`)}
+                className="sahay-card p-5 cursor-pointer hover:border-[var(--sahay-primary)]/40 transition-colors flex flex-col justify-between gap-4"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <EmployeeAvatar name={person.name} size="md" />
+                    <div className="min-w-0">
+                      <h3 className="text-[14.5px] font-semibold text-[var(--sahay-heading)] truncate">
+                        {person.name}
+                      </h3>
+                      <p className="text-[12px] text-[var(--sahay-muted)] truncate">
+                        {person.role} · {person.dept}
+                      </p>
+                    </div>
+                  </div>
+                  <StatusBadge variant={mapRiskToVariant(person.risk)} dot>
+                    {person.risk || "Low"}
+                  </StatusBadge>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 sahay-card-muted p-3 text-center">
+                  <div>
+                    <div className="text-[11px] text-[var(--sahay-muted)]">Health</div>
+                    <div className="text-[14px] font-semibold text-[var(--sahay-heading)] tabular-nums">
+                      {Number.isFinite(Number(person.healthScore)) ? Math.round(Number(person.healthScore)) : "--"}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-[var(--sahay-muted)]">Sentiment</div>
+                    <div className="text-[14px] font-semibold text-[var(--sahay-heading)] tabular-nums">
+                      {Number.isFinite(Number(person.sentimentScoreRaw)) ? Math.round(Number(person.sentimentScoreRaw)) : "--"}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-[var(--sahay-muted)]">Meetings</div>
+                    <div className="text-[14px] font-semibold text-[var(--sahay-heading)] tabular-nums">
+                      {person.totalMeetings || 0}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between text-[12px] text-[var(--sahay-muted)]">
+                  <span>Manager: {person.manager || "Unassigned"}</span>
+                  <span className="font-medium text-[var(--sahay-primary)]">View 360° →</span>
+                </div>
+              </div>
+            );
+          })}
         </div>
       )}
 
-      {refreshNotice && (
-        <div className="text-sm text-[#1f7a6c] bg-[#1f7a6c]/10 border border-[#1f7a6c]/20 px-4 py-2 rounded-lg">
-          {refreshNotice}
+      {/* Pagination */}
+      {totalPages > 1 && (
+        <div className="flex items-center justify-between text-[12.5px] text-[var(--sahay-muted)] pt-1">
+          <span>
+            Page {currentPage} of {totalPages}
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={currentPage <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="sahay-btn-secondary px-3 py-1.5 disabled:opacity-40"
+            >
+              Previous
+            </button>
+            <button
+              type="button"
+              disabled={currentPage >= totalPages}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              className="sahay-btn-secondary px-3 py-1.5 disabled:opacity-40"
+            >
+              Next
+            </button>
+          </div>
         </div>
       )}
-
-      <div className="surface-card rounded-2xl overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="min-w-full divide-y divide-gray-200">
-            <thead className="bg-gray-50">
-              <tr>
-                <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Employee Name</th>
-                <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Department / Role</th>
-                <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Manager</th>
-                <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Joining Date</th>
-                <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Last Meeting</th>
-                <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Total Meetings</th>
-                <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Sentiment Score</th>
-                <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Risk</th>
-                <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="bg-white divide-y divide-gray-200">
-              {filteredEmployees.map((person) => (
-                <tr
-                  key={person.id}
-                  onClick={() => person.email && navigate(`/employees/${encodeURIComponent(person.email)}`)}
-                  className={`transition-colors duration-150 ${person.email ? "hover:bg-[#1f7a6c]/5 cursor-pointer" : ""}`}
-                >
-                  <td className="px-3 py-3">
-                    <div className="flex items-center">
-                      <div className="shrink-0 h-10 w-10 rounded-full bg-[#1f7a6c]/10 flex items-center justify-center text-[#1f7a6c] font-medium text-sm">
-                        {person.name.split(" ").map((n) => n[0]).join("")}
-                      </div>
-                      <div className="ml-3">
-                        <div className="text-sm font-medium text-gray-900 leading-tight">{person.name}</div>
-                        <div className="text-[11px] text-gray-500 truncate max-w-[120px]" title={person.email}>{person.email}</div>
-                      </div>
-                    </div>
-                  </td>
-                  <td className="px-3 py-3 text-sm">
-                    <div className="text-gray-900 leading-tight">{person.dept}</div>
-                    <div className="text-[11px] text-gray-500">{person.role}</div>
-                  </td>
-                  <td className="px-3 py-3 text-xs text-gray-500 break-words">{person.manager}</td>
-                  <td className="px-3 py-3 text-xs text-gray-500 whitespace-nowrap">{person.joinDate}</td>
-                  <td className="px-3 py-3 text-xs text-gray-500 max-w-[100px] truncate" title={person.lastMeeting}>{person.lastMeeting}</td>
-                  <td className="px-3 py-3 text-xs text-gray-500">{person.totalMeetings}</td>
-                  <td className="px-3 py-3 text-sm text-gray-500">
-                    <div>{Number.isFinite(Number(person.sentimentScoreRaw)) ? `${Math.round(Number(person.sentimentScoreRaw))}/100` : "--"}</div>
-                    <div className="text-[11px] text-gray-400">
-                      Health: {Number.isFinite(Number(person.healthScore)) ? `${Math.round(Number(person.healthScore))}/100` : "--"}
-                    </div>
-                  </td>
-                  <td className="px-3 py-3 text-sm text-gray-500">
-                    <span className={`px-2 py-0.5 inline-flex text-[11px] leading-5 font-medium rounded-full ${
-                      person.risk === "Critical" ? "bg-red-100 text-red-800"
-                      : person.risk === "High" ? "bg-amber-100 text-orange-800"
-                      : person.risk === "Medium" ? "bg-yellow-100 text-yellow-800"
-                      : "bg-green-100 text-green-800"
-                    }`}>
-                      {person.risk || "Low"}
-                    </span>
-                  </td>
-                  <td className="px-3 py-3 text-sm text-gray-500">
-                    <button
-                      type="button"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        handleRefreshEmployee(person);
-                      }}
-                      disabled={!person.email || Boolean(refreshingByEmail[String(person.email).toLowerCase()])}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-[#1f7a6c]/30 px-2 py-1 text-[11px] font-medium text-[#1f7a6c] hover:bg-[#1f7a6c]/10 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
-                    >
-                      <RefreshCw
-                        className={`w-3 h-3 ${Boolean(refreshingByEmail[String(person.email).toLowerCase()]) ? "animate-spin" : ""}`}
-                      />
-                      {getRefreshButtonLabel(String(person.email || "").toLowerCase())}
-                    </button>
-                  </td>
-                </tr>
-              ))}
-              {filteredEmployees.length === 0 && (
-                <tr>
-                  <td colSpan="9" className="px-6 py-8 text-center text-sm text-gray-500">
-                    No employees found matching &ldquo;{search}&rdquo;
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
     </div>
   );
 }
