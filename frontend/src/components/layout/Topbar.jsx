@@ -311,7 +311,7 @@ export function Topbar({ onOpenMobileNav }) {
                     onClick={() => {
                       setAccountOpen(false);
                       logoutUser();
-                      navigate("/login");
+                      navigate("/");
                     }}
                     className="w-full flex items-center gap-2 px-3.5 py-2 text-[12.5px] text-[var(--sahay-danger)] hover:bg-[var(--sahay-danger-bg)]/50"
                   >
