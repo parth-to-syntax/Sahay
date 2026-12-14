@@ -7,7 +7,6 @@ import {
   MessageSquareText,
   Blocks,
   FileBarChart2,
-  Settings,
   CreditCard,
   HelpCircle,
   Building2,
@@ -16,6 +15,7 @@ import {
 } from "lucide-react";
 import { useSaas } from "../../context/SaasContext";
 import { EmployeeAvatar } from "../ui/EmployeeAvatar";
+import { SahayLogo } from "../ui/SahayLogo";
 
 const NAV_GROUPS = [
   {
@@ -34,7 +34,6 @@ const NAV_GROUPS = [
       { name: "Integrations", to: "/integrations", icon: Blocks },
       { name: "Reports", to: "/reports", icon: FileBarChart2 },
       { name: "Billing", to: "/billing", icon: CreditCard },
-      { name: "Settings", to: "/settings", icon: Settings, exact: true },
     ],
   },
 ];
@@ -47,8 +46,8 @@ export function Sidebar({ mobileOpen, onCloseMobile }) {
       {/* Brand */}
       <div className="h-14 px-4 flex items-center justify-between border-b border-[var(--sahay-border)] shrink-0">
         <Link to="/dashboard" onClick={onCloseMobile} className="flex items-center gap-2.5 min-w-0">
-          <div className="w-7 h-7 rounded-lg bg-[var(--sahay-primary)] text-[var(--sahay-primary-fg)] flex items-center justify-center font-bold text-xs tracking-tight shrink-0">
-            S
+          <div className="w-7 h-7 rounded-lg bg-[var(--sahay-primary)] text-[var(--sahay-primary-fg)] flex items-center justify-center shrink-0">
+            <SahayLogo className="w-4 h-4" />
           </div>
           <div className="min-w-0">
             <div className="text-[14px] font-bold tracking-tight text-[var(--sahay-heading)] leading-none">

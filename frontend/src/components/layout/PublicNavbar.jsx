@@ -1,25 +1,23 @@
 import { useState } from "react";
 import { Link, NavLink } from "react-router-dom";
-import { Menu, Moon, Sun, X } from "lucide-react";
-import { useTheme } from "../../context/ThemeContext";
+import { Menu, X } from "lucide-react";
+import { SahayLogo } from "../ui/SahayLogo";
 
 const PUBLIC_LINKS = [
   { name: "Features", to: "/features" },
   { name: "Pricing", to: "/pricing" },
-  { name: "Security", to: "/security" },
-  { name: "About", to: "/about" },
+  { name: "Contact", to: "/contact" },
 ];
 
 export function PublicNavbar() {
-  const { resolvedTheme, toggleTheme } = useTheme();
   const [mobileOpen, setMobileOpen] = useState(false);
 
   return (
     <header className="sticky top-0 z-40 sahay-glass border-x-0 border-t-0 rounded-none">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
         <Link to="/" className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-[var(--sahay-primary)] text-[var(--sahay-primary-fg)] flex items-center justify-center font-bold text-sm">
-            S
+          <div className="w-8 h-8 rounded-lg bg-[var(--sahay-primary)] text-[var(--sahay-primary-fg)] flex items-center justify-center">
+            <SahayLogo className="w-5 h-5" />
           </div>
           <span className="text-[16px] font-bold tracking-tight text-[var(--sahay-heading)]">
             SAHAY
@@ -45,14 +43,6 @@ export function PublicNavbar() {
         </nav>
 
         <div className="hidden md:flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={toggleTheme}
-            aria-label="Toggle color theme"
-            className="p-2 rounded-lg border border-[var(--sahay-border)] text-[var(--sahay-muted)] hover:text-[var(--sahay-heading)]"
-          >
-            {resolvedTheme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-          </button>
           <Link to="/login" className="sahay-btn-secondary px-3.5 py-2">
             Sign in
           </Link>

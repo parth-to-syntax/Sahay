@@ -2,6 +2,7 @@ import { Link } from "react-router-dom";
 import { Database, Eye, Lock, ShieldCheck, UserCheck } from "lucide-react";
 import { PublicNavbar } from "../components/layout/PublicNavbar";
 import { PublicFooter } from "../components/layout/PublicFooter";
+import { PublicVideoBackdrop } from "../components/layout/PublicVideoBackdrop";
 
 const CONTROLS = [
   {
@@ -32,10 +33,11 @@ const CONTROLS = [
 
 export function SecurityPage() {
   return (
-    <div className="min-h-screen flex flex-col bg-[var(--sahay-bg)]">
+    <div className="min-h-screen flex flex-col bg-[var(--sahay-bg)] relative">
+      <PublicVideoBackdrop />
       <PublicNavbar />
 
-      <main className="flex-1 max-w-5xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-14 space-y-10">
+      <main className="relative z-10 flex-1 max-w-5xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-14 space-y-10">
         <div className="space-y-3">
           <div className="inline-flex items-center gap-1.5 text-[12px] font-semibold uppercase tracking-wider text-[var(--sahay-primary)]">
             <ShieldCheck className="w-4 h-4" /> Trust &amp; Privacy Architecture

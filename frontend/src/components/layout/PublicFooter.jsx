@@ -1,13 +1,14 @@
 import { Link } from "react-router-dom";
+import { SahayLogo } from "../ui/SahayLogo";
 
 export function PublicFooter() {
   return (
-    <footer className="bg-[var(--sahay-surface)] border-t border-[var(--sahay-border)] text-[var(--sahay-muted)]">
+    <footer className="relative z-10 bg-[var(--sahay-surface)] border-t border-[var(--sahay-border)] text-[var(--sahay-muted)]">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 grid grid-cols-2 md:grid-cols-4 gap-8">
         <div className="col-span-2 md:col-span-1">
           <div className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded-lg bg-[var(--sahay-primary)] text-[var(--sahay-primary-fg)] flex items-center justify-center font-bold text-xs">
-              S
+            <div className="w-7 h-7 rounded-lg bg-[var(--sahay-primary)] text-[var(--sahay-primary-fg)] flex items-center justify-center">
+              <SahayLogo className="w-4 h-4" />
             </div>
             <span className="text-[15px] font-bold text-[var(--sahay-heading)]">SAHAY</span>
           </div>
@@ -32,8 +33,8 @@ export function PublicFooter() {
             Trust &amp; Company
           </h4>
           <ul className="mt-3 space-y-2 text-[13px]">
-            <li><Link to="/security" className="hover:text-[var(--sahay-heading)]">Security &amp; Privacy</Link></li>
-            <li><Link to="/about" className="hover:text-[var(--sahay-heading)]">About SAHAY</Link></li>
+            <li><Link to="/features#security" className="hover:text-[var(--sahay-heading)]">Security &amp; Privacy</Link></li>
+            <li><Link to="/contact" className="hover:text-[var(--sahay-heading)]">Contact Us</Link></li>
             <li><Link to="/docs" className="hover:text-[var(--sahay-heading)]">Documentation</Link></li>
           </ul>
         </div>

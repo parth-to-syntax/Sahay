@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { Check, Minus } from "lucide-react";
 import { PublicNavbar } from "../components/layout/PublicNavbar";
 import { PublicFooter } from "../components/layout/PublicFooter";
+import { PublicVideoBackdrop } from "../components/layout/PublicVideoBackdrop";
 import { PricingCard } from "../components/ui/PricingCard";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { LAUNCH_PLANS } from "../context/SaasContext";
@@ -45,17 +46,18 @@ export function PricingPage() {
   const [billingCycle, setBillingCycle] = useState("monthly");
 
   return (
-    <div className="min-h-screen flex flex-col bg-[var(--sahay-bg)]">
+    <div className="min-h-screen flex flex-col bg-[var(--sahay-bg)] relative">
+      <PublicVideoBackdrop />
       <PublicNavbar />
 
-      <main className="flex-1 max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-14 space-y-16">
+      <main className="relative z-10 flex-1 max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-14 space-y-16">
         <div className="text-center max-w-2xl mx-auto space-y-4">
-          <StatusBadge variant="primary">Configurable Proposed Launch Tiers</StatusBadge>
+          <StatusBadge variant="primary">Demo Pricing Preview — Stripe Integration Planned</StatusBadge>
           <h1 className="text-[34px] sm:text-[42px] font-bold tracking-tight text-[var(--sahay-heading)]">
             Predictable pricing for growing people teams
           </h1>
           <p className="text-[15px] text-[var(--sahay-muted)]">
-            Start with foundational workforce visibility and upgrade as your organization scales across departments.
+            Sample launch tiers shown for product demonstration. Live Stripe checkout and billing webhooks will be connected before commercial launch.
           </p>
 
           <div className="inline-flex items-center rounded-xl border border-[var(--sahay-border)] bg-[var(--sahay-surface)] p-1 mt-3">

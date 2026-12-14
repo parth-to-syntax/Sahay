@@ -5,16 +5,12 @@ import {
   HelpCircle,
   LogOut,
   Menu,
-  Moon,
   Search,
-  Settings,
-  Sun,
   User,
   CreditCard,
   AlertTriangle,
   X,
 } from "lucide-react";
-import { useTheme } from "../../context/ThemeContext";
 import { useSaas } from "../../context/SaasContext";
 import { listEmployees } from "../../lib/api";
 import { Breadcrumbs } from "../ui/Breadcrumbs";
@@ -47,13 +43,11 @@ const QUICK_ROUTES = [
   { label: "Integrations & Pipeline Health", to: "/integrations", group: "Organization" },
   { label: "Reports", to: "/reports", group: "Organization" },
   { label: "Billing", to: "/billing", group: "Organization" },
-  { label: "Settings & Team", to: "/settings", group: "Organization" },
 ];
 
 export function Topbar({ onOpenMobileNav }) {
   const location = useLocation();
   const navigate = useNavigate();
-  const { resolvedTheme, toggleTheme } = useTheme();
   const { user, dateRange, setDateRange, logoutUser } = useSaas();
 
   const [notifOpen, setNotifOpen] = useState(false);
@@ -201,16 +195,6 @@ export function Topbar({ onOpenMobileNav }) {
             <option value="90d">Last 90 days</option>
           </select>
 
-          {/* Theme Toggle */}
-          <button
-            type="button"
-            onClick={toggleTheme}
-            aria-label={`Switch to ${resolvedTheme === "dark" ? "light" : "dark"} mode`}
-            className="p-2 rounded-lg border border-[var(--sahay-border)] text-[var(--sahay-muted)] hover:text-[var(--sahay-heading)] hover:bg-[var(--sahay-surface-secondary)] transition-colors"
-          >
-            {resolvedTheme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-          </button>
-
           {/* Notification Center */}
           <div className="relative" ref={notifRef}>
             <button
@@ -313,13 +297,6 @@ export function Topbar({ onOpenMobileNav }) {
                   className="flex items-center gap-2 px-3.5 py-2 text-[12.5px] text-[var(--sahay-body)] hover:bg-[var(--sahay-surface-secondary)]"
                 >
                   <User className="w-3.5 h-3.5" /> Profile
-                </Link>
-                <Link
-                  to="/settings"
-                  onClick={() => setAccountOpen(false)}
-                  className="flex items-center gap-2 px-3.5 py-2 text-[12.5px] text-[var(--sahay-body)] hover:bg-[var(--sahay-surface-secondary)]"
-                >
-                  <Settings className="w-3.5 h-3.5" /> Organization Settings
                 </Link>
                 <Link
                   to="/billing"

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { AlertCircle, ArrowRight, Lock, Mail, Sparkles } from "lucide-react";
 import { PublicNavbar } from "../components/layout/PublicNavbar";
+import { PublicVideoBackdrop } from "../components/layout/PublicVideoBackdrop";
 import { useSaas } from "../context/SaasContext";
 
 export function Login() {
@@ -59,9 +60,11 @@ export function Login() {
     <div className="min-h-screen flex flex-col bg-[var(--sahay-bg)]">
       <PublicNavbar />
 
-      <main className="flex-1 flex items-center justify-center px-4 py-12">
-        <div className="w-full max-w-md space-y-5">
-          <div className="sahay-card p-6 sm:p-8 space-y-6">
+      <main className="relative flex-1 flex items-center justify-center px-4 py-12 overflow-hidden">
+        <PublicVideoBackdrop />
+
+        <div className="relative z-10 w-full max-w-md space-y-5">
+          <div className="sahay-glass rounded-2xl p-6 sm:p-8 space-y-6">
             <div>
               <span className="text-[12px] font-semibold uppercase tracking-wider text-[var(--sahay-primary)]">
                 Workspace Access
@@ -82,13 +85,6 @@ export function Login() {
               <Sparkles className="w-4 h-4" />
               Continue with Sample Demo Account
             </button>
-
-            <div className="relative py-1">
-              <div className="border-t border-[var(--sahay-border)]" />
-              <span className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 bg-[var(--sahay-surface)] px-2.5 text-[11px] uppercase tracking-wider text-[var(--sahay-muted)]">
-                Or sign in with organization ID
-              </span>
-            </div>
 
             {error && (
               <div

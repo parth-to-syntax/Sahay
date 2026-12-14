@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   Activity,
@@ -8,8 +8,6 @@ import {
   ChevronDown,
   Layers,
   Lock,
-  Pause,
-  Play,
   ShieldCheck,
   Sparkles,
   Users,
@@ -122,25 +120,8 @@ const LANDING_FAQS = [
 export function LandingPage() {
   const navigate = useNavigate();
   const { switchOrganization, loginUser } = useSaas();
-  const videoRef = useRef(null);
-  const [motionPaused, setMotionPaused] = useState(() =>
-    typeof window !== "undefined"
-      ? window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? false
-      : false
-  );
   const [openFaq, setOpenFaq] = useState(0);
   const [previewTab, setPreviewTab] = useState("overview");
-
-  useEffect(() => {
-    const v = videoRef.current;
-    if (!v) return;
-    v.muted = true;
-    if (motionPaused) {
-      v.pause();
-    } else {
-      v.play().catch(() => {});
-    }
-  }, [motionPaused]);
 
   function openDemoWorkspace() {
     switchOrganization("demo");
@@ -158,14 +139,13 @@ export function LandingPage() {
           {/* Ambient Background Video Layer */}
           <div className="absolute inset-0 z-0 pointer-events-none">
             <video
-              ref={videoRef}
-              autoPlay={!motionPaused}
+              autoPlay
               loop
               muted
               playsInline
               preload="auto"
               aria-hidden="true"
-              className="w-full h-full object-cover opacity-55 dark:opacity-35"
+              className="w-full h-full object-cover opacity-100"
               style={{ transform: "scaleY(-1)" }}
             >
               <source src={HERO_VIDEO_URL} type="video/mp4" />
@@ -176,7 +156,7 @@ export function LandingPage() {
               className="absolute inset-0"
               style={{
                 background:
-                  "linear-gradient(to bottom, color-mix(in oklab, var(--sahay-bg) 32%, transparent) 0%, color-mix(in oklab, var(--sahay-bg) 78%, transparent) 55%, var(--sahay-bg) 96%)",
+                  "linear-gradient(to bottom, rgba(255,255,255,0) 28%, rgba(255,255,255,0.65) 68%, var(--sahay-bg) 96%)",
               }}
             />
           </div>
@@ -190,15 +170,6 @@ export function LandingPage() {
                     <Sparkles className="w-3.5 h-3.5" />
                     Workforce Intelligence for Modern People Teams
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setMotionPaused((prev) => !prev)}
-                    aria-label={motionPaused ? "Play ambient background animation" : "Pause ambient background animation"}
-                    className="sahay-glass inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11.5px] font-medium text-[var(--sahay-heading)] hover:border-[var(--sahay-primary)]/40 transition-colors"
-                  >
-                    {motionPaused ? <Play className="w-3 h-3" /> : <Pause className="w-3 h-3" />}
-                    {motionPaused ? "Play visuals" : "Pause visuals"}
-                  </button>
                 </div>
 
                 <h1
@@ -260,7 +231,7 @@ export function LandingPage() {
                   </div>
 
                   <div className="absolute inset-0">
-                    <SignalConstellation3D paused={motionPaused} />
+                    <SignalConstellation3D />
                   </div>
 
                   <div className="relative z-10 flex items-center justify-between gap-2 text-[11px] text-[var(--sahay-muted)] pointer-events-none">
@@ -531,7 +502,7 @@ export function LandingPage() {
                 ))}
               </ul>
               <Link
-                to="/security"
+                to="/features#security"
                 className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[var(--sahay-primary)] hover:underline pt-1"
               >
                 Read our Security &amp; Privacy architecture <ArrowRight className="w-3.5 h-3.5" />

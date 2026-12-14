@@ -3,14 +3,20 @@ import {
   Activity,
   Bot,
   Calendar,
+  Database,
+  Eye,
   FileBarChart2,
   GitBranch,
   Layers,
+  Lock,
   ShieldAlert,
+  ShieldCheck,
+  UserCheck,
   Users,
 } from "lucide-react";
 import { PublicNavbar } from "../components/layout/PublicNavbar";
 import { PublicFooter } from "../components/layout/PublicFooter";
+import { PublicVideoBackdrop } from "../components/layout/PublicVideoBackdrop";
 
 const MODULE_DETAILS = [
   {
@@ -57,10 +63,11 @@ const MODULE_DETAILS = [
 
 export function FeaturesPage() {
   return (
-    <div className="min-h-screen flex flex-col bg-[var(--sahay-bg)]">
+    <div className="min-h-screen flex flex-col bg-[var(--sahay-bg)] relative">
+      <PublicVideoBackdrop />
       <PublicNavbar />
 
-      <main className="flex-1 max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-14 space-y-12">
+      <main className="relative z-10 flex-1 max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-14 space-y-12">
         <div className="max-w-3xl space-y-3">
           <h1 className="text-[34px] sm:text-[40px] font-bold tracking-tight text-[var(--sahay-heading)]">
             Every workforce intelligence capability in one unified platform
@@ -92,6 +99,57 @@ export function FeaturesPage() {
             );
           })}
         </div>
+
+        {/* Merged Security & Responsible AI Section */}
+        <section id="security" className="pt-6 border-t border-[var(--sahay-border)] space-y-6">
+          <div className="space-y-2">
+            <div className="inline-flex items-center gap-1.5 text-[12px] font-semibold uppercase tracking-wider text-[var(--sahay-primary)]">
+              <ShieldCheck className="w-4 h-4" /> Security &amp; Responsible People AI
+            </div>
+            <h2 className="text-[24px] font-semibold text-[var(--sahay-heading)]">
+              Built around workforce trust and strict human accountability
+            </h2>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            {[
+              {
+                icon: UserCheck,
+                title: "Mandatory Human-in-the-Loop Governance",
+                detail:
+                  "All retention and sentiment telemetry acts as decision support for HR managers — never autonomous HR judgments.",
+              },
+              {
+                icon: Lock,
+                title: "PII-Aware Preprocessing & Access Scoping",
+                detail:
+                  "Direct identifiers are guarded prior to downstream synthesis, and Copilot queries obey organization and metadata access filters.",
+              },
+              {
+                icon: Eye,
+                title: "Traceable Citations Over Black-Box Claims",
+                detail:
+                  "Every organizational insight and AI Copilot output surfaces source citations, timestamps, and model uncertainty levels.",
+              },
+              {
+                icon: Database,
+                title: "Isolated Demo vs. Live Tenant Data",
+                detail:
+                  "Sample Demo Workspace records are strictly separated from live organization APIs and never mix into real metrics.",
+              },
+            ].map((c) => {
+              const Icon = c.icon;
+              return (
+                <div key={c.title} className="sahay-card p-5 space-y-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-[var(--sahay-accent-soft)] border border-[var(--sahay-border)] flex items-center justify-center text-[var(--sahay-primary)]">
+                    <Icon className="w-4 h-4" />
+                  </div>
+                  <h3 className="text-[15px] font-semibold text-[var(--sahay-heading)]">{c.title}</h3>
+                  <p className="text-[13px] text-[var(--sahay-body)] leading-relaxed">{c.detail}</p>
+                </div>
+              );
+            })}
+          </div>
+        </section>
       </main>
 
       <PublicFooter />

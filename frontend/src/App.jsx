@@ -8,7 +8,6 @@ import { ToastNotification } from "./components/ui/ToastNotification";
 import { LandingPage } from "./pages/LandingPage";
 import { PricingPage } from "./pages/PricingPage";
 import { FeaturesPage } from "./pages/FeaturesPage";
-import { SecurityPage } from "./pages/SecurityPage";
 import { AboutPage } from "./pages/AboutPage";
 import { Login } from "./pages/Login";
 import { SignupPage } from "./pages/SignupPage";
@@ -33,9 +32,6 @@ const DataSourcesPage = lazy(() =>
   import("./pages/DataSourcesPage").then((m) => ({ default: m.DataSourcesPage }))
 );
 const ReportsPage = lazy(() => import("./pages/ReportsPage").then((m) => ({ default: m.ReportsPage })));
-const SettingsPage = lazy(() =>
-  import("./pages/SettingsPage").then((m) => ({ default: m.SettingsPage }))
-);
 const BillingPage = lazy(() => import("./pages/BillingPage").then((m) => ({ default: m.BillingPage })));
 const Profile = lazy(() => import("./pages/Profile").then((m) => ({ default: m.Profile })));
 const HelpDocsPage = lazy(() =>
@@ -83,7 +79,8 @@ function AnimatedRoutes() {
         <Route path="/" element={<RouteTransition><LandingPage /></RouteTransition>} />
         <Route path="/pricing" element={<RouteTransition><PricingPage /></RouteTransition>} />
         <Route path="/features" element={<RouteTransition><FeaturesPage /></RouteTransition>} />
-        <Route path="/security" element={<RouteTransition><SecurityPage /></RouteTransition>} />
+        <Route path="/security" element={<RouteTransition><FeaturesPage /></RouteTransition>} />
+        <Route path="/contact" element={<RouteTransition><AboutPage /></RouteTransition>} />
         <Route path="/about" element={<RouteTransition><AboutPage /></RouteTransition>} />
         <Route path="/login" element={<RouteTransition><Login /></RouteTransition>} />
         <Route path="/signup" element={<RouteTransition><SignupPage /></RouteTransition>} />
@@ -99,8 +96,6 @@ function AnimatedRoutes() {
         <Route path="/integrations" element={<AppPage><IntegrationsPage /></AppPage>} />
         <Route path="/data-sources" element={<AppPage><DataSourcesPage /></AppPage>} />
         <Route path="/reports" element={<AppPage><ReportsPage /></AppPage>} />
-        <Route path="/settings" element={<AppPage><SettingsPage /></AppPage>} />
-        <Route path="/settings/team" element={<AppPage><SettingsPage /></AppPage>} />
         <Route path="/billing" element={<AppPage><BillingPage /></AppPage>} />
         <Route path="/profile" element={<AppPage><Profile /></AppPage>} />
         <Route path="/help" element={<AppPage><HelpDocsPage mode="help" /></AppPage>} />

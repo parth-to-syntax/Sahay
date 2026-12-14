@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowLeft, ArrowRight, CheckCircle2, Sparkles } from "lucide-react";
 import { PublicNavbar } from "../components/layout/PublicNavbar";
+import { PublicVideoBackdrop } from "../components/layout/PublicVideoBackdrop";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { LAUNCH_PLANS, useSaas } from "../context/SaasContext";
 
@@ -92,10 +93,11 @@ export function SignupPage() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-[var(--sahay-bg)]">
+    <div className="min-h-screen flex flex-col bg-[var(--sahay-bg)] relative">
+      <PublicVideoBackdrop />
       <PublicNavbar />
 
-      <main className="flex-1 max-w-3xl w-full mx-auto px-4 py-10 space-y-6">
+      <main className="relative z-10 flex-1 max-w-3xl w-full mx-auto px-4 py-10 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <StatusBadge variant="primary">
