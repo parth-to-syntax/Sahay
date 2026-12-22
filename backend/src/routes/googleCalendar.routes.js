@@ -271,4 +271,44 @@ router.get('/probe', async (req, res, next) => {
   }
 });
 
+router.post('/events', async (req, res, next) => {
+  try {
+    const client = await getAuthedOAuthClient();
+    const { google } = require('googleapis');
+    const calendar = google.calendar({ version: 'v3', auth: client });
+
+    const { summary, start, end, attendees = [], description = '', calendarId = 'primary' } = req.body || {};
+    if (!summary || !start || !end) {
+      throw new HttpError(400, 'summary, start, and end are required.', 'INVALID_INPUT');
+    }
+
+    const requestBody = {
+      summary: String(summary).trim(),
+      description: String(description || '').trim(),
+      start: { dateTime: new Date(start).toISOString() },
+      end: { dateTime: new Date(end).toISOString() },
+    };
+    if (Array.isArray(attendees) && attendees.length > 0) {
+      requestBody.attendees = attendees
+        .map((email) => String(email || '').trim().toLowerCase())
+        .filter(Boolean)
+        .map((email) => ({ email }));
+    }
+
+    const created = await calendar.events.insert({
+      calendarId,
+      requestBody,
+      sendUpdates: 'all',
+    });
+
+    res.status(201).json({
+      id: created?.data?.id || null,
+      summary: created?.data?.summary || summary,
+      htmlLink: created?.data?.htmlLink || null,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 module.exports = router;

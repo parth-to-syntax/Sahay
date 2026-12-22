@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 
-const SAAS_STORAGE_KEY = "sahay.saas.state.v2";
+const SAAS_STORAGE_KEY = "sahay.saas.state.v4";
 
 export const LAUNCH_PLANS = [
   {
@@ -74,15 +74,6 @@ const DEFAULT_STATE = {
   isAuthenticated: false,
   organizations: [
     {
-      orgId: "demo",
-      name: "Sahay Sample Workspace (Demo)",
-      size: "20-200",
-      isDemo: true,
-      planId: "growth",
-      billingCycle: "monthly",
-      goals: ["Retention Intelligence", "Meeting Preparation", "Burnout Monitoring"],
-    },
-    {
       orgId: "org-live",
       name: "Primary Organization",
       size: "20-200",
@@ -92,7 +83,7 @@ const DEFAULT_STATE = {
       goals: ["Retention Intelligence", "Meeting Preparation", "Burnout Monitoring"],
     },
   ],
-  activeOrgId: "demo",
+  activeOrgId: "org-live",
   dateRange: "30d",
   lastSyncAt: null,
   reviewedInsights: {},
@@ -117,15 +108,20 @@ function loadInitialState() {
     const raw = window.localStorage.getItem(SAAS_STORAGE_KEY);
     if (!raw) return DEFAULT_STATE;
     const parsed = JSON.parse(raw);
+    const cleanedOrgs = Array.isArray(parsed?.organizations)
+      ? parsed.organizations.filter((org) => !org?.isDemo && org?.orgId !== "demo")
+      : [];
+    const organizations = cleanedOrgs.length > 0 ? cleanedOrgs : DEFAULT_STATE.organizations;
+    const activeOrgId = organizations.some((org) => org.orgId === parsed?.activeOrgId)
+      ? parsed.activeOrgId
+      : organizations[0].orgId;
     return {
       ...DEFAULT_STATE,
       ...parsed,
       user: { ...DEFAULT_STATE.user, ...(parsed?.user || {}) },
       orgSettings: { ...DEFAULT_STATE.orgSettings, ...(parsed?.orgSettings || {}) },
-      organizations:
-        Array.isArray(parsed?.organizations) && parsed.organizations.length > 0
-          ? parsed.organizations
-          : DEFAULT_STATE.organizations,
+      organizations,
+      activeOrgId,
     };
   } catch {
     return DEFAULT_STATE;

@@ -824,4 +824,21 @@ export async function getIngestionSourceCheck(employeeEmail, historicalMode = tr
   return request(`/api/intelligence/ingestion/source-check?${params.toString()}`);
 }
 
+export async function sendAgentChatQuery(query, { orgId = ORG_ID || "org-live", employeeEmail = null, confirmAction = null } = {}) {
+  const llmBase = String(import.meta.env.VITE_LLM_BASE_URL || "http://localhost:3001").replace(/\/+$/, "");
+  const response = await fetch(`${llmBase}/agent/chat`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ query, orgId, employeeEmail, confirmAction }),
+  });
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const err = new Error(data?.error || `Agent request failed (${response.status})`);
+    err.status = response.status;
+    throw err;
+  }
+  return data;
+}
+
 export { BACKEND_BASE_URL, ORG_ID };

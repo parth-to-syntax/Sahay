@@ -1,0 +1,35 @@
+{
+  "_comment": "USD per 1M tokens. Keep updated from provider pricing pages.",
+  "models": {
+    "openai/gpt-oss-120b": {
+      "provider": "groq",
+      "inputPer1M": 0.15,
+      "outputPer1M": 0.75
+    },
+    "openai/gpt-oss-20b": {
+      "provider": "groq",
+      "inputPer1M": 0.10,
+      "outputPer1M": 0.50
+    },
+    "llama-3.3-70b-versatile": {
+      "provider": "groq",
+      "inputPer1M": 0.59,
+      "outputPer1M": 0.79
+    },
+    "llama-3.1-8b-instant": {
+      "provider": "groq",
+      "inputPer1M": 0.05,
+      "outputPer1M": 0.08
+    },
+    "mixtral-8x7b-32768": {
+      "provider": "groq",
+      "inputPer1M": 0.24,
+      "outputPer1M": 0.24
+    }
+  },
+  "default": {
+    "provider": "unknown",
+    "inputPer1M": 0,
+    "outputPer1M": 0
+  }
+}

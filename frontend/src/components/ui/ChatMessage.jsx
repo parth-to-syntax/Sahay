@@ -48,7 +48,7 @@ export function ChatMessage({ message }) {
       </div>
 
       <div
-        className={`max-w-[82%] rounded-xl px-4 py-3 text-[13.5px] ${
+        className={`max-w-[82%] min-w-0 overflow-hidden break-words [overflow-wrap:anywhere] rounded-xl px-4 py-3 text-[13.5px] ${
           isUser
             ? "bg-[var(--sahay-primary)] text-[var(--sahay-primary-fg)]"
             : "sahay-card text-[var(--sahay-body)]"

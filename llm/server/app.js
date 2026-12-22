@@ -43,9 +43,18 @@ import {
   fetchAllSourcesParallelWithDelta,
   listBambooHrIdentityCandidates,
 } from "./services/ingestion/fetchSources.js";
+import { runHrAgent } from "./services/agent/hrAgentGraph.js";
+import { MCP_TOOL_CATALOG } from "./mcp/calendarServer.js";
 
 const app = express();
 app.use(express.json({ limit: "1mb" }));
+app.use((req, res, next) => {
+  res.setHeader("Access-Control-Allow-Origin", req.headers.origin || "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type,Authorization,x-org-id");
+  if (req.method === "OPTIONS") return res.status(204).end();
+  return next();
+});
 
 const runPipelineSchema = z.object({
   employeeEmail: z.string().email(),
@@ -887,6 +896,45 @@ app.post("/chat/query", async (req, res) => {
   } catch (error) {
     return res.status(400).json({ error: error.message || "chat request failed" });
   }
+});
+
+const agentChatSchema = z.object({
+  query: z.string().min(2).max(2000),
+  orgId: z.string().min(1).max(100).optional().default("default"),
+  employeeEmail: z.string().email().optional().nullable(),
+  confirmAction: z
+    .object({
+      summary: z.string().min(1),
+      startIso: z.string(),
+      endIso: z.string(),
+      attendees: z.array(z.string().email()).optional().default([]),
+      description: z.string().optional().default(""),
+    })
+    .optional()
+    .nullable(),
+});
+
+app.post("/agent/chat", async (req, res) => {
+  try {
+    const parsed = agentChatSchema.parse(req.body || {});
+    const result = await runHrAgent({
+      query: parsed.query,
+      orgId: parsed.orgId,
+      employeeEmail: parsed.employeeEmail || null,
+      confirmAction: parsed.confirmAction || null,
+      model: env.GROQ_MODEL,
+    });
+    return res.json(result);
+  } catch (error) {
+    return res.status(400).json({ error: error.message || "agent chat request failed" });
+  }
+});
+
+app.get("/mcp/tools", (_req, res) => {
+  return res.json({
+    server: "sahay-google-calendar",
+    tools: MCP_TOOL_CATALOG,
+  });
 });
 
 async function start() {

@@ -16,6 +16,7 @@ import {
   deleteChatSession,
   getChatSessionHistory,
   listChatSessions,
+  sendAgentChatQuery,
   sendChatQuery,
 } from "../lib/api";
 import { useSaas } from "../context/SaasContext";
@@ -55,14 +56,14 @@ const FOLLOW_UP_PROMPTS = [
 
 function mapSessionMessagesToUi(rows = []) {
   return rows
-    .map((row) => {
+    .map((row, idx) => {
       const role = String(row?.role || "assistant").toLowerCase();
       const text = String(row?.content || "").trim();
       if (!text) return null;
       const sender = role === "user" ? "user" : "bot";
       const metadata = row?.metadata && typeof row.metadata === "object" ? row.metadata : {};
       return {
-        id: `db-${String(row?.messageIndex ?? "")}-${String(row?.createdAt || "")}`,
+        id: `db-${String(row?.messageIndex ?? idx)}-${String(row?.createdAt || "")}-${idx}`,
         sender,
         text,
         transcriptCards: sender === "bot" && Array.isArray(metadata.transcriptCards) ? metadata.transcriptCards : [],
@@ -110,6 +111,7 @@ export function Chatbot() {
   const [messages, setMessages] = useState(DEFAULT_MESSAGES);
   const [deleteTargetId, setDeleteTargetId] = useState("");
   const [selectedCitation, setSelectedCitation] = useState(null);
+  const [pendingCalendarAction, setPendingCalendarAction] = useState(null);
   const messagesEndRef = useRef(null);
 
   useEffect(() => {
@@ -308,9 +310,12 @@ export function Chatbot() {
     setInput("");
 
     try {
-      const result = await sendChatQuery(nextInput, { sessionId: activeSessionId });
-      if (result?.sessionId && String(result.sessionId).trim() && result.sessionId !== activeSessionId) {
-        setSessionId(String(result.sessionId).trim());
+      const result = await sendAgentChatQuery(nextInput, { orgId: activeOrg?.orgId || "org-live" });
+      if (result?.pendingAction?.requiresConfirmation) {
+        setPendingCalendarAction({
+          query: nextInput,
+          action: result.pendingAction,
+        });
       }
       setMessages((prev) =>
         [
@@ -319,9 +324,16 @@ export function Chatbot() {
             id: `bot-${Date.now()}`,
             sender: "bot",
             text: result.answer || "I could not generate a grounded response for that request.",
-            transcriptCards: Array.isArray(result.transcriptCards) ? result.transcriptCards : [],
-            filters: result.filters && typeof result.filters === "object" ? result.filters : {},
-            count: Number(result.count || 0),
+            transcriptCards: Array.isArray(result.sources)
+              ? result.sources.map((s) => ({
+                  title: s.documentId,
+                  source: s.sourceSystem,
+                  excerpt: s.excerpt,
+                  score: s.score,
+                }))
+              : [],
+            filters: { intent: result.intent },
+            count: Array.isArray(result.sources) ? result.sources.length : 0,
           },
         ].slice(-60)
       );
@@ -337,6 +349,54 @@ export function Chatbot() {
         [
           ...prev,
           { id: `bot-${Date.now()}`, sender: "bot", text: botText, transcriptCards: [], filters: {}, count: 0 },
+        ].slice(-60)
+      );
+    } finally {
+      setIsSending(false);
+    }
+  }
+
+  async function handleConfirmCalendarAction() {
+    if (!pendingCalendarAction || isSending) return;
+    const { query, action } = pendingCalendarAction;
+    setPendingCalendarAction(null);
+    setIsSending(true);
+    try {
+      const result = await sendAgentChatQuery(query, {
+        orgId: activeOrg?.orgId || "org-live",
+        confirmAction: {
+          summary: action.summary,
+          startIso: action.startIso,
+          endIso: action.endIso,
+          attendees: action.attendees || [],
+          description: action.description || "",
+        },
+      });
+      setMessages((prev) =>
+        [
+          ...prev,
+          {
+            id: `bot-${Date.now()}`,
+            sender: "bot",
+            text: result.answer || "Meeting action completed.",
+            transcriptCards: [],
+            filters: { intent: result.intent },
+            count: 0,
+          },
+        ].slice(-60)
+      );
+    } catch (err) {
+      setMessages((prev) =>
+        [
+          ...prev,
+          {
+            id: `bot-${Date.now()}`,
+            sender: "bot",
+            text: `Could not confirm meeting: ${err?.message || "request failed"}`,
+            transcriptCards: [],
+            filters: {},
+            count: 0,
+          },
         ].slice(-60)
       );
     } finally {
@@ -646,6 +706,20 @@ export function Chatbot() {
           )}
         </aside>
       </div>
+
+      <ConfirmationDialog
+        open={Boolean(pendingCalendarAction)}
+        title="Confirm Google Calendar Meeting"
+        description={
+          pendingCalendarAction
+            ? `Title: ${pendingCalendarAction.action.summary}\nStart: ${pendingCalendarAction.action.startIso}\nEnd: ${pendingCalendarAction.action.endIso}`
+            : ""
+        }
+        confirmLabel="Allow & Create"
+        cancelLabel="Cancel"
+        onCancel={() => setPendingCalendarAction(null)}
+        onConfirm={handleConfirmCalendarAction}
+      />
     </div>
   );
 }

@@ -1,0 +1,30 @@
+[
+  {
+    "id": "eval_001",
+    "query": "Which employees show burnout or risk of leaving the organization?",
+    "expectedIntent": "retention_risk",
+    "expectedDocIds": ["slack-emp001-burnout", "review-emp001-q4"],
+    "expectedMinRiskLevel": "medium"
+  },
+  {
+    "id": "eval_002",
+    "query": "What is our company policy on remote work flexibility?",
+    "expectedIntent": "hr_qa",
+    "expectedDocIds": ["policy-remote-work"],
+    "expectedMinRiskLevel": null
+  },
+  {
+    "id": "eval_003",
+    "query": "Show my upcoming calendar meetings for this week",
+    "expectedIntent": "calendar_query",
+    "expectedDocIds": [],
+    "expectedMinRiskLevel": null
+  },
+  {
+    "id": "eval_004",
+    "query": "Schedule a 1:1 retention check-in meeting with Alice tomorrow",
+    "expectedIntent": "calendar_schedule",
+    "expectedDocIds": [],
+    "expectedMinRiskLevel": null
+  }
+]

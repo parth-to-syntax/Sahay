@@ -9,7 +9,7 @@ function getScopes() {
       .map((s) => s.trim())
       .filter(Boolean);
   }
-  return ['https://www.googleapis.com/auth/calendar.readonly'];
+  return ['https://www.googleapis.com/auth/calendar.events'];
 }
 
 function getOAuth2Client() {
